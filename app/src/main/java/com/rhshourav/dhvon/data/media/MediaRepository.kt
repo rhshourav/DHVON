@@ -89,8 +89,8 @@ class MediaRepository @Inject constructor(
     suspend fun refresh() = mutex.withLock {
         val trees = settings.settings.first().safTrees
         val lib = withContext(Dispatchers.IO) {
-            val v = runCatching { queryVideos() }.getOrDefault(emptyList()).toMutableList()
             val a = runCatching { queryAudio() }.getOrDefault(emptyList()).toMutableList()
+            val v = runCatching { queryVideos(a) }.getOrDefault(emptyList()).toMutableList()   // audio-only formats found under Video go to [a]
             runCatching { queryExtraFiles(v, a) }
             trees.forEach { runCatching { scanTree(it.toUri(), v, a) } }
             Library(v.sortedByDescending { it.dateModifiedSec }, a.sortedByDescending { it.dateModifiedSec }, true)
@@ -125,7 +125,7 @@ class MediaRepository @Inject constructor(
     }
 
     @Suppress("DEPRECATION")
-    private fun queryVideos(): List<MediaFile> {
+    private fun queryVideos(audioSink: MutableList<MediaFile>): List<MediaFile> {
         val out = ArrayList<MediaFile>()
         val projection = arrayOf(VideoMedia._ID, VideoMedia.DISPLAY_NAME, VideoMedia.DURATION, VideoMedia.SIZE, VideoMedia.DATE_MODIFIED, VideoMedia.DATA, VideoMedia.WIDTH, VideoMedia.HEIGHT, VideoMedia.MIME_TYPE)
         resolver.query(VideoMedia.getContentUri("external"), projection, "${VideoMedia.SIZE} > 0", null, "${VideoMedia.DATE_MODIFIED} DESC")?.use { cur ->
@@ -141,6 +141,16 @@ class MediaRepository @Inject constructor(
                 val ext = SupportedMediaFormats.extensionOf(name)
                 if (SupportedMediaFormats.isExcluded(ext)) continue
                 if (looksLikeSourceFile(ext, cur.getLong(iSize), cur.getLong(iDur))) continue
+                if (ext in SupportedMediaFormats.AUDIO_ONLY_EXTENSIONS) {
+                    // .alac (ALAC in an MP4 shell) can be indexed under Video by MediaStore — it is still audio.
+                    audioSink += MediaFile(
+                        id = id, uri = ContentUris.withAppendedId(VideoMedia.getContentUri("external"), id).toString(),
+                        title = name.substringBeforeLast('.'), displayName = name,
+                        durationMs = cur.getLong(iDur), sizeBytes = cur.getLong(iSize), dateModifiedSec = cur.getLong(iDate),
+                        folderPath = data.substringBeforeLast('/', "Unknown"), isVideo = false, mimeType = cur.getString(iMime).orEmpty(),
+                    )
+                    continue
+                }
                 out += MediaFile(
                     id = id, uri = ContentUris.withAppendedId(VideoMedia.getContentUri("external"), id).toString(),
                     title = name.substringBeforeLast('.'), displayName = name,
