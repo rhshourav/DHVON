@@ -4,15 +4,21 @@ package com.rhshourav.dhvon.player
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
+import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import com.rhshourav.dhvon.VideoPlayerActivity
 import com.rhshourav.dhvon.data.local.PlaybackStateEntity
 import com.rhshourav.dhvon.data.media.MediaRepository
+import com.rhshourav.dhvon.data.media.SupportedMediaFormats
 import com.rhshourav.dhvon.data.settings.Keys
 import com.rhshourav.dhvon.data.settings.SettingsRepository
 import com.rhshourav.dhvon.data.user.UserDataRepository
@@ -54,6 +60,8 @@ data class PlaybackUiState(
     val queue: List<QueueEntry> = emptyList(),
     val currentIndex: Int = 0,
     val speed: Float = 1f,
+    /** LibVLC, not ExoPlayer, is producing the sound (ALAC fallback): EQ / crossfeed / delay do not apply. */
+    val vlcAudio: Boolean = false,
 )
 
 /** UI-facing facade over the shared player: queue building, resume, transport and a Compose-friendly state flow. */
@@ -64,6 +72,7 @@ class PlaybackController @Inject constructor(
     private val userData: UserDataRepository,
     private val media: MediaRepository,
     private val settings: SettingsRepository,
+    private val sleepTimer: SleepTimer,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow(PlaybackUiState())
@@ -85,6 +94,7 @@ class PlaybackController @Inject constructor(
             if (player.playWhenReady && events.containsAny(
                     Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)
             ) markPlayed(player.currentMediaItem?.mediaId)
+            if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) onTransitionForAudioFallback(player)
         }
         override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) saveSession(fullQueue = false) }
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) { publish(holder.player, rebuildQueue = false) }
@@ -94,12 +104,33 @@ class PlaybackController @Inject constructor(
             if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND || error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION) {
                 val p = holder.player
                 if (p.hasNextMediaItem()) { p.seekToNextMediaItem(); p.prepare() } else { p.stop(); p.clearMediaItems() }
+            } else if (vlcAudio == null && isAlacDecodeFailure(error)) {
+                enterAudioFallback()          // no decoder / container support for ALAC: LibVLC takes the track instead of an error
             }
+        }
+
+        /** ALAC whose only audio track no renderer can decode doesn't always raise an error — it just stays silent. */
+        override fun onTracksChanged(tracks: Tracks) {
+            if (vlcAudio != null) return
+            val item = holder.player.currentMediaItem ?: return
+            if (item.isVideoItem) return
+            val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+            if (audio.isEmpty() || audio.any { it.isDecodable() }) return
+            val alac = audio.any { g -> (0 until g.length).any { SupportedMediaFormats.isAlacMime(g.getTrackFormat(it).sampleMimeType) } } || alacByName(item.mediaId)
+            if (alac) enterAudioFallback()
+        }
+
+        /** A headset button or notification "play / pause" reaches the parked ExoPlayer; for the VLC engine that means the same. */
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (pendingMirror > 0) { pendingMirror--; return }          // our own mirror write, not a user action
+            val v = vlcAudio ?: return
+            if (playWhenReady != v.playing) v.setPlaying(playWhenReady)
         }
     }
 
     init {
         scope.launch { holder.playerFlow.collect { p -> p.addListener(listener); publish(p, true) } }
+        scope.launch { sleepTimer.fired.collect { vlcAudio?.setPlaying(false) } }     // timed sleep also stops the LibVLC audio engine
         // Position checkpoint every 5 s while playing, so a killed process loses at most a few seconds.
         scope.launch { while (true) { delay(5_000); if (holder.player.isPlaying) saveSession(fullQueue = false) } }
     }
@@ -114,7 +145,7 @@ class PlaybackController @Inject constructor(
     private fun saveSession(fullQueue: Boolean) {
         val p = holder.player
         val index = p.currentMediaItemIndex.coerceAtLeast(0)
-        val pos = p.currentPosition.coerceAtLeast(0L)
+        val pos = positionMs().coerceAtLeast(0L)
         val json = if (fullQueue) {
             JSONArray().also { arr ->
                 for (i in 0 until p.mediaItemCount) {
@@ -184,6 +215,153 @@ class PlaybackController @Inject constructor(
         scope.launch { userData.markPlayed(uri) }
     }
 
+    // ------------------------------------------------------------------ LibVLC audio fallback (.alac)
+
+    /** Headless LibVLC engine; non-null while it, not ExoPlayer, produces the sound. ExoPlayer stays parked (stopped) on the same item as the queue authority. */
+    private var vlcAudio: VlcAudioFallback? = null
+    /** Once ExoPlayer has failed on ALAC in this process, later ALAC tracks go straight to VLC instead of failing first. */
+    private var alacNeedsVlc = false
+    private var resumeAfterAdvance = false
+    private var pendingMirror = 0
+    private var lastVlcSave = 0L
+
+    /** True while LibVLC (not ExoPlayer) plays the current audio track. */
+    val audioFallbackActive: Boolean get() = vlcAudio != null
+
+    /** Position from whichever engine is producing the sound. */
+    fun positionMs(): Long = vlcAudio?.positionMs() ?: holder.player.currentPosition
+
+    /** For other listeners (the video screen): is this an error PlaybackController already turns into a LibVLC hand-over? */
+    fun isAudioFallbackCandidate(error: PlaybackException): Boolean = vlcAudio != null || isAlacDecodeFailure(error)
+
+    private val vlcCallbacks = object : VlcAudioFallback.Listener {
+        override fun onStateChanged() { syncParkedPlayer(); publish(holder.player, rebuildQueue = false) }
+        override fun onTime(positionMs: Long) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastVlcSave < 5_000) return
+            lastVlcSave = now
+            vlcAudio?.let { recordExternalPosition(it.positionMs(), it.durationMs) }
+            saveSession(fullQueue = false)
+        }
+        override fun onEnded() = onVlcAudioEnded()
+        override fun onError() = onVlcAudioError()
+    }
+
+    /**
+     * ExoPlayer's playWhenReady mirrors VLC's playing flag, so the media notification, headset buttons and the service's
+     * keep-alive check see the right state. Only writes on a difference, and counts its own writes so the listener can ignore them.
+     */
+    private fun syncParkedPlayer() {
+        val p = holder.player
+        val target = vlcAudio?.playing == true
+        if (p.playWhenReady != target) { pendingMirror++; p.playWhenReady = target }
+    }
+
+    private fun Tracks.Group.isDecodable(): Boolean = (0 until length).any {
+        val support = getTrackSupport(it)
+        support == C.FORMAT_HANDLED || support == C.FORMAT_EXCEEDS_CAPABILITIES
+    }
+
+    private fun isAlacDecodeFailure(error: PlaybackException): Boolean {
+        val item = holder.player.currentMediaItem ?: return false
+        if (item.isVideoItem) return false
+        val decoderIssue = when (error.errorCode) {
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> true
+            else -> false
+        }
+        if (!decoderIssue) return false
+        val mime = (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType     // also catches ALAC inside .m4a
+        return SupportedMediaFormats.isAlacMime(mime) || alacByName(item.mediaId)
+    }
+
+    private fun alacByName(uri: String): Boolean {
+        val name = media.library.value.find(uri)?.displayName ?: displayNameOf(uri) ?: return false
+        return SupportedMediaFormats.extensionOf(name) in SupportedMediaFormats.VLC_AUDIO_FALLBACK_EXTENSIONS
+    }
+
+    private fun displayNameOf(uriString: String): String? {
+        val uri = uriString.toUri()
+        if (uri.scheme == "file") return uri.lastPathSegment
+        return runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull() ?: uri.lastPathSegment
+    }
+
+    private fun shouldUseVlc(item: MediaItem?): Boolean = item != null && !item.isVideoItem && alacNeedsVlc && alacByName(item.mediaId)
+
+    private fun wake(p: Player) { if (p.playbackState == Player.STATE_IDLE) p.prepare(); p.play() }
+
+    /** ExoPlayer failed on an ALAC track that was meant to be playing: hand it to LibVLC at the same position. */
+    private fun enterAudioFallback() {
+        val p = holder.player
+        val item = p.currentMediaItem ?: return
+        if (vlcAudio != null || item.isVideoItem) return
+        alacNeedsVlc = true
+        if (!p.playWhenReady) return              // a restored / paused queue: VLC starts when the user presses play (see togglePlayPause)
+        val start = p.currentPosition.coerceAtLeast(0L)
+        p.stop()                                  // parked: the queue, shuffle order and repeat mode stay on ExoPlayer
+        if (!startVlc(item, start)) onVlcAudioError()
+    }
+
+    private fun startVlc(item: MediaItem, startMs: Long): Boolean {
+        val engine = VlcAudioFallback(context, vlcCallbacks)
+        if (!engine.start(item.mediaId.toUri(), startMs, holder.player.playbackParameters.speed)) { engine.release(); return false }
+        vlcAudio = engine
+        lastVlcSave = SystemClock.elapsedRealtime()
+        ensureService()
+        syncParkedPlayer()
+        publish(holder.player, rebuildQueue = false)
+        return true
+    }
+
+    private fun releaseVlc() {
+        val v = vlcAudio ?: return
+        vlcAudio = null
+        v.release()
+        publish(holder.player, rebuildQueue = false)
+    }
+
+    /** A new item became current (skip, auto-advance, new queue): end the old VLC session and route the new item to the right engine. */
+    private fun onTransitionForAudioFallback(p: Player) {
+        val wasVlc = vlcAudio != null
+        val keepPlaying = wasVlc && (vlcAudio?.playing == true || resumeAfterAdvance)
+        resumeAfterAdvance = false
+        if (wasVlc) releaseVlc()
+        val item = p.currentMediaItem ?: return
+        if (shouldUseVlc(item)) {
+            if (keepPlaying || (!wasVlc && p.playWhenReady)) {
+                val start = p.currentPosition.coerceAtLeast(0L)
+                p.stop()                          // ExoPlayer would only fail on it again
+                if (!startVlc(item, start)) onVlcAudioError()
+            }
+            return
+        }
+        if (keepPlaying) wake(p)                  // the parked player takes over again
+    }
+
+    private fun onVlcAudioEnded() {
+        val v = vlcAudio ?: return
+        val p = holder.player
+        recordExternalPosition(0L, v.durationMs, finished = true)
+        if (sleepTimer.onExternalTrackEnded()) { v.setPlaying(false); return }       // "end of track" sleep timer: stay paused
+        when {
+            p.repeatMode == Player.REPEAT_MODE_ONE -> v.restart()
+            p.hasNextMediaItem() -> { resumeAfterAdvance = true; p.seekToNextMediaItem() }
+            p.repeatMode == Player.REPEAT_MODE_ALL && p.mediaItemCount > 1 -> { resumeAfterAdvance = true; p.seekTo(0, C.TIME_UNSET) }
+            else -> v.setPlaying(false)
+        }
+    }
+
+    /** VLC couldn't play it either: the one case that still ends in a message. Skips on, but never loops through a repeating queue of bad files. */
+    private fun onVlcAudioError() {
+        releaseVlc()
+        Toast.makeText(context, "Couldn't play this track", Toast.LENGTH_SHORT).show()
+        val p = holder.player
+        if (p.repeatMode == Player.REPEAT_MODE_OFF && p.hasNextMediaItem()) { p.seekToNextMediaItem(); wake(p) } else p.stop()
+    }
+
     /** The Resume button's way in: the player reopens in the mode (audio or video) you used last. */
     private fun openVideoUi() {
         context.startActivity(
@@ -219,6 +397,7 @@ class PlaybackController @Inject constructor(
     private fun publish(p: Player, rebuildQueue: Boolean) {
         val item = p.currentMediaItem
         val old = _state.value
+        val vlc = vlcAudio
         val queue = if (rebuildQueue || old.queue.size != p.mediaItemCount) {
             (0 until p.mediaItemCount).map {
                 val m = p.getMediaItemAt(it)
@@ -231,14 +410,15 @@ class PlaybackController @Inject constructor(
             subtitle = item?.mediaMetadata?.artist?.toString().orEmpty(),
             uri = item?.mediaId.orEmpty(),
             isVideo = item?.isVideoItem == true,
-            isPlaying = p.isPlaying,
-            buffering = p.playbackState == Player.STATE_BUFFERING,
-            durationMs = p.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: item?.durationHint ?: 0L,
+            isPlaying = vlc?.playing ?: p.isPlaying,
+            buffering = vlc == null && p.playbackState == Player.STATE_BUFFERING,
+            durationMs = vlc?.durationMs?.takeIf { it > 0 } ?: p.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: item?.durationHint ?: 0L,
             shuffleEnabled = p.shuffleModeEnabled,
             repeatMode = p.repeatMode,
             queue = queue,
             currentIndex = p.currentMediaItemIndex,
             speed = p.playbackParameters.speed,
+            vlcAudio = vlc != null,
         )
     }
 
@@ -303,6 +483,7 @@ class PlaybackController @Inject constructor(
     private suspend fun setQueue(files: List<MediaFile>, index: Int, startMs: Long, shuffle: Boolean, folderContext: String? = null) {
         queueContext = folderContext
         persistCurrent()
+        releaseVlc()                               // a new queue ends any LibVLC audio session
         val prefs = settings.settings.first()
         holder.setDecoderMode(prefs.decoderMode)   // rebuilds the player only if the mode actually changed
         holder.setSeekSnap(prefs.seekSnap)
@@ -320,7 +501,7 @@ class PlaybackController @Inject constructor(
         val p = holder.player
         val item = p.currentMediaItem ?: return
         val dur = p.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: item.durationHint
-        val pos = p.currentPosition
+        val pos = positionMs()
         scope.launch {
             userData.savePosition(PlaybackStateEntity(item.mediaId, item.mediaMetadata.title?.toString().orEmpty(), item.isVideoItem, pos, dur, System.currentTimeMillis()))
         }
@@ -343,13 +524,26 @@ class PlaybackController @Inject constructor(
     // ------------------------------------------------------------------ transport
 
     fun togglePlayPause() {
+        vlcAudio?.let { v -> v.setPlaying(!v.playing); ensureService(); return }
         val p = holder.player
+        val item = p.currentMediaItem
+        if (item != null && !p.isPlaying && shouldUseVlc(item)) {
+            val start = p.currentPosition.coerceAtLeast(0L)
+            p.stop()
+            if (!startVlc(item, start)) onVlcAudioError()
+            return
+        }
         if (p.isPlaying) p.pause() else { ensureService(); if (p.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play() }
     }
     fun next() = holder.player.seekToNextMediaItem()
-    fun previous() { val p = holder.player; if (p.currentPosition > 3_000) p.seekTo(0) else p.seekToPreviousMediaItem() }
-    fun seekTo(ms: Long) = holder.player.seekTo(ms.coerceAtLeast(0))
+    fun previous() { if (positionMs() > 3_000) seekTo(0) else holder.player.seekToPreviousMediaItem() }
+    fun seekTo(ms: Long) {
+        val v = vlcAudio
+        if (v != null) v.seekTo(ms.coerceAtLeast(0)) else holder.player.seekTo(ms.coerceAtLeast(0))
+    }
     fun seekBy(deltaMs: Long) {
+        val v = vlcAudio
+        if (v != null) { v.seekTo((v.positionMs() + deltaMs).coerceIn(0, v.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)); return }
         val p = holder.player
         val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
         p.seekTo((p.currentPosition + deltaMs).coerceIn(0, dur))
@@ -376,8 +570,8 @@ class PlaybackController @Inject constructor(
         }
     }
     fun setRepeat(mode: Int) { holder.player.repeatMode = mode }
-    fun setSpeed(speed: Float) = holder.player.setPlaybackSpeed(speed.coerceIn(0.25f, 4f))
-    fun stopAndClear() { persistCurrent(); holder.player.stop(); holder.player.clearMediaItems() }
+    fun setSpeed(speed: Float) { val s = speed.coerceIn(0.25f, 4f); holder.player.setPlaybackSpeed(s); vlcAudio?.setRate(s) }
+    fun stopAndClear() { persistCurrent(); releaseVlc(); holder.player.stop(); holder.player.clearMediaItems() }
 
     // ------------------------------------------------------------------ queue editing
 
