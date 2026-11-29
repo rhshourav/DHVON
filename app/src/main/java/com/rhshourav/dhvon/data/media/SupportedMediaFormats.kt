@@ -16,13 +16,21 @@ object SupportedMediaFormats {
     )
 
     val AUDIO_EXTENSIONS: Set<String> = setOf(
-        "mp3", "mp2", "aac", "m4a", "m4r", "flac", "wav", "w64", "aiff",
+        "mp3", "mp2", "aac", "m4a", "m4r", "alac", "flac", "wav", "w64", "aiff",
         "caf", "ogg", "oga", "opus", "spx", "wv", "tta", "wma", "ac3",
         "dts", "ra", "au", "snd", "voc", "8svx", "amb", "ircam", "nist",
         "sph", "paf", "fap", "pvf", "avr", "sd2", "maud", "txw", "smp",
         "hcom", "htk", "fssd", "gsrt", "prc", "vox", "sln", "cvs", "cvsd",
         "cvu", "dvms", "sndr", "sndt", "cdda",
     )
+
+    /** Apple Lossless is audio no matter what a provider claims (an ALAC stream in an MP4 shell is often reported as video/mp4). */
+    val AUDIO_ONLY_EXTENSIONS: Set<String> = setOf("alac")
+
+    val ALAC_MIME_TYPES: Set<String> = setOf("audio/alac", "audio/x-alac")
+
+    /** Audio many phones have no MediaCodec decoder for: when ExoPlayer can't decode it, LibVLC plays it instead. */
+    val VLC_AUDIO_FALLBACK_EXTENSIONS: Set<String> = setOf("alac")
 
     /** Project / image / animation files that must never show up in the library. */
     val EXCLUDED_EXTENSIONS: Set<String> = setOf("wve", "ima", "sou", "vms", "swf")
@@ -40,6 +48,14 @@ object SupportedMediaFormats {
     val QUERYABLE_EXTENSIONS: List<String> = (VIDEO_EXTENSIONS + AUDIO_EXTENSIONS - EXCLUDED_EXTENSIONS).sorted()
 
     fun extensionOf(fileName: String?): String = fileName.orEmpty().substringAfterLast('.', "").lowercase()
+
+    /** Extension → MIME types (".alac" is reported both as audio/alac and audio/x-alac). */
+    fun mimeTypesFor(extension: String): Set<String> = if (extension.lowercase().removePrefix(".") == "alac") ALAC_MIME_TYPES else emptySet()
+
+    /** MIME type → extension, for the types DHVON maps itself. */
+    fun extensionFor(mimeType: String?): String? = if (mimeType.orEmpty().lowercase() in ALAC_MIME_TYPES) "alac" else null
+
+    fun isAlacMime(mimeType: String?): Boolean = extensionFor(mimeType) == "alac"
 
     fun isExcluded(extension: String): Boolean = extension.lowercase().removePrefix(".") in EXCLUDED_EXTENSIONS
 
@@ -61,6 +77,7 @@ object SupportedMediaFormats {
     fun classify(fileName: String, mimeType: String? = null): MediaKind? {
         val ext = extensionOf(fileName)
         if (ext in EXCLUDED_EXTENSIONS) return null
+        if (ext in AUDIO_ONLY_EXTENSIONS) return MediaKind.AUDIO       // before the MIME check: never video, whatever the provider says
         val mime = mimeType.orEmpty().lowercase()
         return when {
             mime.startsWith("video/") -> MediaKind.VIDEO
