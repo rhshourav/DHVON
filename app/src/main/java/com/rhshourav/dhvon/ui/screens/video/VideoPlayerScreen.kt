@@ -11,6 +11,9 @@ import android.media.AudioManager
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.LayoutInflater
+import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -59,6 +62,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +80,7 @@ import androidx.media3.ui.SubtitleView
 import com.rhshourav.dhvon.R
 import com.rhshourav.dhvon.data.settings.ProgressStyle
 import com.rhshourav.dhvon.domain.formatDuration
+import com.rhshourav.dhvon.player.buildTextureViewColorPaint
 import com.rhshourav.dhvon.ui.components.DhvonSeekBar
 import com.rhshourav.dhvon.ui.components.ShuffleToggleButton
 import com.rhshourav.dhvon.ui.components.rememberSymmetricInsets
@@ -85,6 +90,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -199,6 +205,10 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
     val vlc = remember { LibVlcHandle() }
     val dsp by vm.effects.state.collectAsStateWithLifecycle()
     val extraDim by vm.extraDim.collectAsStateWithLifecycle()
+    val contrast by vm.contrast.collectAsStateWithLifecycle()
+    val blackOffset by vm.blackOffset.collectAsStateWithLifecycle()
+    // Neutral (1.0 / 0.0) → null: no layer paint at all, so normal and HDR playback are untouched. One paint serves both engines.
+    val colorPaint = remember(contrast, blackOffset) { buildTextureViewColorPaint(contrast, blackOffset) }
     val brightnessEpoch by vm.brightnessEpoch.collectAsStateWithLifecycle()
     val position = if (fb.active) vlcPos else exoPosition
     val playing = if (fb.active) vlcPlaying else ui.isPlaying
@@ -239,6 +249,17 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
     // Audio mode is a portrait experience: rotate up when entering it; leaving restores the video's own orientation (effect above).
     LaunchedEffect(audioMode) { if (audioMode) host.lockOrientationFor(1, 2) }
     LaunchedEffect(ui.notice) { ui.notice?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show(); vm.consumeNotice() } }
+    // LibVLC fallback: the same paint goes on VLC's TextureView. The TextureView exists once VLC's layout is attached, hence the short retry.
+    val rootView = LocalView.current
+    LaunchedEffect(fb.active, fb.uri, colorPaint) {
+        if (!fb.active) return@LaunchedEffect
+        val paint = colorPaint
+        repeat(40) {
+            val tv = rootView.findVlcTextureView()
+            if (tv != null) { tv.setLayerPaint(paint); return@LaunchedEffect }
+            delay(50)
+        }
+    }
     LaunchedEffect(controlsVisible, playing, menuOpen, playlistOpen, scrubbing, interaction) {
         if (controlsVisible && playing && !menuOpen && !playlistOpen && !scrubbing) { delay(settings.controlsHideSeconds * 1000L); controlsVisible = false }
     }
@@ -410,7 +431,7 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                 )
             }
         } else {
-            VideoSurface(player, aspect, effectiveZoom, pan, Modifier.fillMaxSize())
+            VideoSurface(player, aspect, effectiveZoom, pan, colorPaint, Modifier.fillMaxSize())
         }
 
         // 2 — subtitles (our own pipeline → supports sync offset + styling)
@@ -642,13 +663,16 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
 }
 
 @Composable
-private fun VideoSurface(player: Player, aspect: AspectMode, zoom: Float, pan: Offset, modifier: Modifier) {
+private fun VideoSurface(player: Player, aspect: AspectMode, zoom: Float, pan: Offset, colorPaint: android.graphics.Paint?, modifier: Modifier) {
     val ratio = when (aspect) { AspectMode.R16_9 -> 16f / 9f; AspectMode.R4_3 -> 4f / 3f; else -> null }
     Box(modifier, contentAlignment = Alignment.Center) {
         AndroidView(
             factory = { c -> LayoutInflater.from(c).inflate(R.layout.view_player_texture, null, false) as PlayerView },
             update = { pv ->
                 if (pv.player !== player) pv.player = player
+                // Contrast / OLED black: a colour-matrix layer paint on the TextureView (see view_player_texture.xml) — applied by the
+                // compositor, so it changes instantly, also while paused, and never touches the decoder. null when neutral.
+                (pv.videoSurfaceView as? TextureView)?.setLayerPaint(colorPaint)
                 pv.resizeMode = when (aspect) {
                     AspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     AspectMode.STRETCH, AspectMode.R16_9, AspectMode.R4_3 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -717,4 +741,17 @@ private fun AspectMode.toVlcScale(): MediaPlayer.ScaleType = when (this) {
     AspectMode.R16_9 -> MediaPlayer.ScaleType.SURFACE_16_9
     AspectMode.R4_3 -> MediaPlayer.ScaleType.SURFACE_4_3
     AspectMode.ORIGINAL -> MediaPlayer.ScaleType.SURFACE_ORIGINAL
+}
+
+/** The TextureView LibVLC draws into (inside its VLCVideoLayout) — the only TextureView on screen while the fallback is active. */
+private fun View.findVlcTextureView(): TextureView? {
+    if (this is VLCVideoLayout) return firstTextureView()
+    if (this is ViewGroup) for (i in 0 until childCount) getChildAt(i).findVlcTextureView()?.let { return it }
+    return null
+}
+
+private fun View.firstTextureView(): TextureView? {
+    if (this is TextureView) return this
+    if (this is ViewGroup) for (i in 0 until childCount) getChildAt(i).firstTextureView()?.let { return it }
+    return null
 }

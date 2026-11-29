@@ -37,7 +37,7 @@ enum class AspectMode(val label: String) {
 
 val SubtitleColors = listOf(Color.White, Color(0xFFFFEB3B), Color(0xFF22C8E8), Color(0xFF7CFC00))
 
-private enum class Page { MAIN, DECODER, SPEED, ASPECT, SUBTITLES, AUDIO, MODE, REPEAT, SLEEP }
+private enum class Page { MAIN, DECODER, SPEED, ASPECT, SUBTITLES, AUDIO, PICTURE, MODE, REPEAT, SLEEP }
 
 private fun remainingLabel(ms: Long): String {
     val s = ms / 1000
@@ -60,6 +60,8 @@ fun QuickSettingsMenu(
     val p = LocalDhvon.current
     var page by remember { mutableStateOf(Page.MAIN) }
     val sleep by vm.sleepTimer.state.collectAsStateWithLifecycle()
+    val contrast by vm.contrast.collectAsStateWithLifecycle()
+    val blackOffset by vm.blackOffset.collectAsStateWithLifecycle()
 
     Column(
         modifier.width(320.dp).heightIn(max = 360.dp).clip(RoundedCornerShape(20.dp)).background(p.card.copy(alpha = 0.96f))
@@ -71,6 +73,7 @@ fun QuickSettingsMenu(
                 MenuRow("Decoder", ui.decoder.short) { page = Page.DECODER }
                 MenuRow("Speed", "%.2fx".format(ui.speed).replace(".00x", ".0x")) { page = Page.SPEED }
                 MenuRow("Aspect Ratio", aspect.label) { page = Page.ASPECT }
+                MenuRow("Picture / OLED Black", if (contrast != 1.0f || blackOffset != 0.0f) "Tuned" else "Off") { page = Page.PICTURE }
                 MenuRow("Subtitles", sub) { page = Page.SUBTITLES }
                 MenuRow("Audio Track", ui.audioTracks.firstOrNull { it.selected }?.label ?: "Default") { page = Page.AUDIO }
                 MenuRow("Play Mode", if (settings.backgroundPlay) "Background" else "Video") { page = Page.MODE }
@@ -142,6 +145,23 @@ fun QuickSettingsMenu(
                     onMinus = { vm.setAudioDelay(ui.audioDelayMs - 100) }, onPlus = { vm.setAudioDelay(ui.audioDelayMs + 100) }, onReset = { vm.setAudioDelay(0) },
                 )
                 Text("Delay pushes sound later (0–3000 ms) — use it when you hear things before you see them.", color = p.textSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
+            }
+            Page.PICTURE -> {
+                Header("Picture / OLED Black") { page = Page.MAIN }
+                val blackPct = (blackOffset * 100f).roundToInt()
+                TuneSlider(
+                    "OLED Black Level", if (blackPct == 0) "0%" else "%+d%%".format(blackPct), blackOffset * 100f, -15f..8f, 22,
+                ) { vm.setBlackOffset(it.roundToInt() / 100f) }
+                Text(
+                    "Clamps washed-out grey shadows and letterbox bars down to true pixel-off black on OLED screens.",
+                    color = p.textSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 18.dp),
+                )
+                TuneSlider("Contrast", "${(contrast * 100f).roundToInt()}%", contrast * 100f, 80f..140f, 59) { vm.setContrast(it.roundToInt() / 100f) }
+                FlowRow(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DhvonChip("OLED Dark Room", blackPct == -5 && (contrast * 100f).roundToInt() == 112, { vm.applyOledDarkPreset() })
+                    DhvonChip("Reset", false, { vm.resetVideoColor() })
+                }
+                Text("Applies to this video session only. Neutral values leave playback untouched.", color = p.textSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
             }
             Page.MODE -> {
                 Header("Play mode") { page = Page.MAIN }
@@ -235,4 +255,17 @@ private fun Stepper(title: String, value: String, onMinus: () -> Unit, onPlus: (
         Text(value, color = p.textPrimary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.widthIn(min = 64.dp).clickable(onClick = onReset), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         OutlinedButton(onPlus, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(36.dp)) { Text("+0.1", color = p.textPrimary, style = MaterialTheme.typography.labelSmall) }
     }
+}
+
+@Composable
+private fun TuneSlider(title: String, valueLabel: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int, onChange: (Float) -> Unit) {
+    val p = LocalDhvon.current
+    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, color = p.textPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        Text(valueLabel, color = p.accent, style = MaterialTheme.typography.labelLarge)
+    }
+    Slider(
+        value.coerceIn(range.start, range.endInclusive), onChange, valueRange = range, steps = steps, modifier = Modifier.padding(horizontal = 14.dp),
+        colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.elevated),
+    )
 }

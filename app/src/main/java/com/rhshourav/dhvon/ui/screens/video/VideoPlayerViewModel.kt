@@ -186,7 +186,24 @@ class VideoPlayerViewModel @Inject constructor(
     val brightnessEpoch: StateFlow<Int> = _brightnessEpoch.asStateFlow()
 
     fun setExtraDim(value: Float) { _extraDim.value = value.coerceIn(0f, 1f) }
-    fun resetDisplayToPhoneLevel() { _extraDim.value = 0f; _brightnessEpoch.update { it + 1 } }
+    fun resetDisplayToPhoneLevel() { _extraDim.value = 0f; _brightnessEpoch.update { it + 1 }; resetVideoColor() }
+
+    // ------------------------------------------------------------------ picture: contrast + OLED black (this session only)
+
+    private val _contrast = MutableStateFlow(1.0f)
+    /** 0.80 .. 1.40, default 1.0. */
+    val contrast: StateFlow<Float> = _contrast.asStateFlow()
+    private val _blackOffset = MutableStateFlow(0.0f)
+    /** -0.15 .. +0.08, default 0.0; negative pushes grey haze to true black. */
+    val blackOffset: StateFlow<Float> = _blackOffset.asStateFlow()
+
+    private fun snap(v: Float, lo: Float, hi: Float): Float = (v.coerceIn(lo, hi) * 100f).roundToInt() / 100f
+
+    fun setContrast(value: Float) { _contrast.value = snap(value, 0.80f, 1.40f) }
+    fun setBlackOffset(value: Float) { _blackOffset.value = snap(value, -0.15f, 0.08f) }
+    /** "OLED Dark Room": Black Level −5 %, Contrast 112 %. */
+    fun applyOledDarkPreset() { _contrast.value = 1.12f; _blackOffset.value = -0.05f }
+    fun resetVideoColor() { _contrast.value = 1.0f; _blackOffset.value = 0.0f }
 
     // ------------------------------------------------------------------ LibVLC software fallback
 
@@ -356,6 +373,7 @@ class VideoPlayerViewModel @Inject constructor(
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        if (playback.isAudioFallbackCandidate(error)) return          // ALAC: PlaybackController hands the track to LibVLC — no error card
         val decoderProblem = error.errorCode in setOf(
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED,
             PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,

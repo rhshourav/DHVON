@@ -63,10 +63,10 @@ fun AudioModeUi(
     onClose: () -> Unit,
 ) {
     val p = LocalDhvon.current
-    val position by rememberPositionMs(player)
+    val position by rememberPositionMs(vm.playback)
     var scrub by remember { mutableStateOf<Float?>(null) }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val dur = ui.durationMs
+    val dur = pb.durationMs.takeIf { it > 0 } ?: ui.durationMs
     val fraction = scrub ?: if (dur > 0) (position.toFloat() / dur).coerceIn(0f, 1f) else 0f
     val shownMs = scrub?.let { (it * dur).toLong() } ?: position
     val art = remember(ui.mediaKey) { MediaFile(0, ui.mediaKey, ui.title, ui.title, dur, 0, 0, "", true) }
@@ -166,14 +166,14 @@ private fun AudioControls(
         )
         Row(Modifier.fillMaxWidth()) {
             Text(formatDuration(shownMs), color = p.textSecondary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            Text(formatDuration(ui.durationMs), color = p.textSecondary, style = MaterialTheme.typography.labelMedium)
+            Text(formatDuration(pb.durationMs.takeIf { it > 0 } ?: ui.durationMs), color = p.textSecondary, style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             ShuffleToggleButton(pb.shuffleEnabled, vm::toggleShuffle)
             IconButton({ vm.playback.previous() }, Modifier.size(52.dp)) { SilverIcon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(36.dp)) }
             Box(Modifier.size(72.dp).clip(CircleShape).background(Color(0xFFF5F7FA)).clickable { vm.togglePlay() }, contentAlignment = Alignment.Center) {
-                Icon(if (ui.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pause", tint = Color(0xFF08090D), modifier = Modifier.size(42.dp))
+                Icon(if (pb.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pause", tint = Color(0xFF08090D), modifier = Modifier.size(42.dp))
             }
             IconButton({ vm.playback.next() }, Modifier.size(52.dp), enabled = pb.queue.size > 1) { SilverIcon(Icons.Rounded.SkipNext, "Next", Modifier.size(36.dp)) }
             IconButton(vm.playback::cycleRepeat) {

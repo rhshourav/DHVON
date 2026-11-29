@@ -55,7 +55,7 @@ fun rememberPositionMs(player: Player, intervalMs: Long = 250L): State<Long> =
 
 @Composable
 fun rememberPositionMs(controller: PlaybackController, intervalMs: Long = 250L): State<Long> =
-    produceState(0L, controller) { while (true) { value = controller.player.currentPosition; delay(intervalMs) } }
+    produceState(0L, controller) { while (true) { value = controller.positionMs(); delay(intervalMs) } }     // ExoPlayer or the LibVLC audio engine
 
 // ------------------------------------------------------------------------------------------------ basics
 
