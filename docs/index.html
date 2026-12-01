@@ -222,6 +222,19 @@ pre{font-size:12px}
 .bp{position:absolute;top:14%;left:50%;translate:-50% -10px;display:flex;align-items:center;gap:.5em;padding:.5em 1em;border-radius:99px;background:#000b;color:#fff;font-size:clamp(11px,calc(100cqw/50),15px);font-weight:600;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .35s var(--e),translate .35s var(--e)}
 .bp.on{opacity:1;translate:-50% 0}.bp svg{width:1.2em;height:1.2em}
 @media(max-width:780px){.mini{display:none}}
+/* OLED mode: compare demo */
+.od .sc>div{position:absolute;inset:0}
+#ob{clip-path:inset(0 0 0 var(--x,50%))}
+.od{--x:50%}
+.dv{position:absolute;top:0;bottom:0;left:var(--x);width:2px;margin-left:-1px;background:#fff;box-shadow:0 0 12px #0008;pointer-events:none}
+.dv::after{content:"\2039 \203A";position:absolute;top:50%;left:50%;translate:-50% -50%;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:#fff;color:#08090D;font-weight:700;font-size:15px;letter-spacing:2px;box-shadow:0 4px 16px #0006}
+.ol{position:absolute;top:5%;padding:.4em .9em;border-radius:99px;background:#000a;color:#fff;font-weight:600;font-size:clamp(11px,calc(100cqw/50),15px);pointer-events:none}
+.ol.l{left:4%}.ol.rt{right:4%}
+.cmp{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y;-webkit-appearance:none;appearance:none;background:none}
+.cmp::-webkit-slider-runnable-track{height:100%;background:none}.cmp::-webkit-slider-thumb{-webkit-appearance:none;width:1px;height:100%}
+.cmp::-moz-range-track{height:100%;background:none}.cmp::-moz-range-thumb{width:1px;height:100%;border:0;background:none}
+.od:has(.cmp:focus-visible) .dv::after{outline:3px solid var(--cy);outline-offset:2px}
+.rg{width:100%;height:32px;accent-color:var(--ac);cursor:pointer}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:.01ms!important}html{scroll-behavior:auto}.r{opacity:1;transform:none}}
 </style>
 <noscript><style>.r{opacity:1;transform:none}.st:first-child{opacity:1}.ph img:first-child{opacity:1}</style></noscript>
@@ -281,6 +294,12 @@ pre{font-size:12px}
 <div class="c r" style="--i:3"><h3>Screen lock</h3><p>One tap ignores every touch, so pockets and kids can’t interrupt.</p></div>
 <div class="c r" style="--i:4"><h3>Bluetooth, politely</h3><p>Connect headphones mid-video and a small pill confirms the switch for a few seconds, once. Devices that were already connected stay quiet.</p></div>
 </div></div></section>
+
+<section id="oled"><div class="w"><span class="k r">New in 3.5.0</span><h2 class="r">Deeper blacks. <span class="g">Richer color.</span></h2><p class="r">OLED Mode gives video a punchier, more vivid picture. Drag across the frame to compare, then set the intensity you like.</p>
+<div class="vp od r" id="od"><div class="sc"><div id="oa"></div><div id="ob"></div><i class="dv"></i><span class="ol l">Off</span><span class="ol rt">OLED Mode</span></div><input class="cmp" id="oc" type="range" min="0" max="100" value="50" aria-label="Compare the picture with and without OLED Mode"></div>
+<p class="hint r">Drag left or right · The right side is the picture with OLED Mode on</p>
+<div class="c r" style="margin-top:14px"><div class="eqh"><b>Intensity</b><span id="ov"></span></div><input class="rg" id="oi" type="range" min="0" max="100" value="60" aria-label="OLED Mode intensity"><p class="fn">Raises contrast and vibrance together and makes blacks look deeper. It’s a video playback option, separate from the AMOLED theme.</p></div>
+</div></section>
 
 <section id="music"><div class="w mu">
 <div class="r"><div class="ph" id="p-mu"></div></div>
@@ -418,6 +437,12 @@ const RS={mp4:['Plays in Media3 with hardware decoding. VLC never wakes up.',0],
 $$('[data-f]').forEach(b=>b.onclick=()=>{const [t,v]=RS[b.dataset.f];$$('[data-f]').forEach(x=>x.classList.toggle('on',x===b));$('.pipe').classList.toggle('r2',!!v);$('#p1').className=v?'x':'on';$('#p2').className=v?'on':'';rtx.classList.add('sw');setTimeout(()=>{rtx.textContent=t;rtx.classList.remove('sw')},180)});
 $('#bt').onclick=()=>{const b=$('#bp');if(b.classList.contains('on'))return;b.classList.add('on');setTimeout(()=>b.classList.remove('on'),2600)};
 $('#sl').onclick=e=>{const b=e.currentTarget,on=b.getAttribute('aria-checked')!=='true';b.setAttribute('aria-checked',on);$('#slt').textContent=on?'Playback stops, then DHVON closes completely.':'Playback stops. DHVON stays open.'};
+
+/* OLED Mode demo: split compare + intensity */
+const od=$('#od'),oc=$('#oc'),oi=$('#oi'),ob=$('#ob');
+$('#oa').innerHTML=ob.innerHTML=tn('trail','bg');
+const oF=()=>{const k=oi.value/100;ob.firstChild.style.filter='contrast('+(1+k*.35).toFixed(3)+') saturate('+(1+k*.55).toFixed(3)+') brightness('+(1-k*.08).toFixed(3)+')';$('#ov').textContent=oi.value+'%'};
+oc.oninput=()=>od.style.setProperty('--x',oc.value+'%');oi.oninput=oF;oF();
 
 /* Themes */
 const TH=$$('[data-th]'),K=['--ac','--cy','--bg','--card','--el'],rs=document.documentElement;
