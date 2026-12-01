@@ -2,6 +2,32 @@
 
 All notable changes to **DHVON** — by [rhshourav](https://github.com/rhshourav).
 
+# DHVON 3.5.0 — 2026-12-01
+
+## New media indicators
+- Newly discovered audio and video files now receive a compact **NEW** badge in media lists and grid cards.
+- Existing libraries are recorded as the initial baseline, so files already on the device are not incorrectly marked as new on first scan.
+- A file's **NEW** badge clears as soon as playback starts. Files discovered in later scans are still marked **NEW**.
+
+## Ordered temporary queues
+- Folder and playlist multi-selection now preserves the exact order in which items are selected.
+- Numbered selection indicators show the playback sequence.
+- **Play Queue** starts the selected items in that order as a temporary queue, without changing saved playlists.
+- The existing batch-delete action remains available in folder selection mode.
+
+## Shuffle controls
+- Added a Shuffle toggle to the Audio Player's main transport controls.
+- Added Shuffle controls to the Video Player's bottom transport bar and playlist panel header.
+- Enabling shuffle keeps the current item playing first, then randomizes the remaining queue so every queued item can play before the queue ends.
+- The software video fallback also supports shuffle while preserving the currently playing item.
+
+## OLED display mode
+- Added an **OLED Mode** option for video playback to give the picture a punchier, more vivid look.
+- Users can increase contrast and vibrance, with deeper-looking blacks for a richer image.
+- The effect is adjustable, so users can tune the picture intensity to their preference.
+
+---
+
 # DHVON 3.0.1 — change notes
 
 Drop the `app/` tree from the zip over your repo (paths mirror the repo). **Nothing here has been compiled** — the build
