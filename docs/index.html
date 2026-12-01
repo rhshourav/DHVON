@@ -235,6 +235,7 @@ pre{font-size:12px}
 .cmp::-moz-range-track{height:100%;background:none}.cmp::-moz-range-thumb{width:1px;height:100%;border:0;background:none}
 .od:has(.cmp:focus-visible) .dv::after{outline:3px solid var(--cy);outline-offset:2px}
 .rg{width:100%;height:32px;accent-color:var(--ac);cursor:pointer}
+#aod{transition:opacity .18s,transform .18s;min-height:5.2em}#aod.sw{opacity:0;transform:translateY(6px)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition-duration:.01ms!important}html{scroll-behavior:auto}.r{opacity:1;transform:none}}
 </style>
 <noscript><style>.r{opacity:1;transform:none}.st:first-child{opacity:1}.ph img:first-child{opacity:1}</style></noscript>
@@ -315,6 +316,13 @@ pre{font-size:12px}
 <div class="c r" style="margin-top:14px"><div class="eqh"><b>Studio equalizer</b><span id="hr"></span></div><div class="eq" id="eq"></div><div class="ch" id="pr" style="margin:0"></div><div class="ch" id="tg" style="margin:10px 0 0"><button class="on" data-q="ad" aria-pressed="true">Adaptive EQ</button><button data-q="lo" aria-pressed="false">Lo-Fi</button></div><p class="fn">Boost a band and DHVON lowers the input gain first, so nothing can clip. Lo-Fi adds reverb at 0.88× speed; switch it off and your speed returns.</p></div>
 </div></div></section>
 
+<section id="output"><div class="w"><span class="k r">Audio output</span><h2 class="r">Plug in. <span class="g">It adjusts.</span></h2><p class="r">DHVON notices a USB DAC or Bluetooth earbuds and switches to the matching sound profile on its own.</p>
+<div class="c r" style="margin-top:36px"><div class="ch" style="margin:0 0 18px"><button class="on" data-ao="usb">USB DAC</button><button data-ao="bt">Bluetooth TWS</button></div><div class="eqh"><b id="aot">USB DAC connected</b><span id="aop">Profile: Chu II + USB Cinema</span></div><p id="aod">Detected through Android’s own audio-device callback. DHVON never takes exclusive control of the USB port, so the cable’s inline mic and call routing keep working.</p></div>
+<div class="gr">
+<div class="c r" style="--i:0"><h3>See the whole path</h3><p>An output path card in the equalizer shows what your device supports and how sound travels from source to output. For Bluetooth it shows the codec and opens Android’s Bluetooth settings.</p></div>
+<div class="c r" style="--i:1"><h3>Bit-perfect check</h3><p>On Android 14 and newer, DHVON verifies bit-perfect output. Its equalizer and effects still run in Float32.</p></div>
+</div></div></section>
+
 <section id="lib"><div class="w lb">
 <div><span class="k r">Library</span><h2 class="r">Folders, <span class="g">instantly.</span></h2><p class="r">Indexed MediaStore queries, not file crawling. Sort, search and batch-select without a stutter.</p>
 <div class="c r" style="margin-top:28px"><div class="ch" style="margin:0 0 12px"><button class="on" data-s="n">Name</button><button data-s="d">Date</button><button data-s="s">Size</button></div><ul id="fl"></ul><div class="sb"><i></i></div><small style="color:var(--t2)">Internal Storage · 61.2 GB / 128 GB</small></div></div>
@@ -325,6 +333,20 @@ pre{font-size:12px}
 <div class="c r" style="margin-top:36px"><div class="seg"><button class="on" data-d="HW">HW</button><button data-d="HWP">HW+</button><button data-d="SW">SW</button></div><p id="dd">Hardware decoding through MediaCodec: the coolest, longest-lasting way to play.</p></div>
 <div class="c r" style="margin-top:14px"><span class="k" style="margin-bottom:12px">Auto-rescue</span><div class="ch" style="margin:0 0 18px"><button class="on" data-f="mp4">H.264 .mp4</button><button data-f="avi">DivX / Xvid .avi</button><button data-f="ts">MPEG-2 .ts</button></div><div class="pipe"><span class="on" id="p1">Media3</span><i></i><span id="p2">VLC</span></div><p id="rtx">Plays in Media3 with hardware decoding. VLC never wakes up.</p><p class="fn">VLC steps in only when no decoder exists at all. Seek, double-tap, speed, pinch-zoom and Picture-in-Picture keep working, and a VLC badge shows in the top bar. VLC plays its own audio, so the equalizer is bypassed, and embedded subtitles aren’t shown (external .srt, .ass and .vtt still load).</p></div>
 <div class="ch" id="fm"></div><p class="hint r" style="text-align:left;margin-top:26px">Built on AndroidX Media3, FFmpeg and libVLC.</p></div></section>
+
+<section id="details"><div class="w"><span class="k r">Details</span><h2 class="r">The small things, <span class="g">done properly.</span></h2>
+<div class="gr">
+<div class="c r" style="--i:0"><h3>Crossfeed and A/V sync</h3><p>Stereo crossfeed eases headphone listening. An audio-delay stepper fixes sound that drifts from the picture.</p></div>
+<div class="c r" style="--i:1"><h3>Live level meter</h3><p>A waveform pulse that follows the loudness of what’s playing.</p></div>
+<div class="c r" style="--i:2"><h3>Safe headphone volume</h3><p>Plug in headphones and the volume is capped at 40%, then fades in. Turn it off in Settings → Playback.</p></div>
+<div class="c r" style="--i:0"><h3>English audio, automatically</h3><p>With several audio tracks, DHVON picks the English one and skips commentary. Pick a track yourself and your choice wins for that video.</p></div>
+<div class="c r" style="--i:1"><h3>Extra dim</h3><p>Swipe down past minimum brightness and a black layer deepens the picture, up to 85%. On OLED screens it truly gets darker.</p></div>
+<div class="c r" style="--i:2"><h3>Crop / Fill and aspect button</h3><p>Videos open in Crop / Fill. One button cycles Fit, Crop / Fill, Stretch, 16:9, 4:3 and 100%.</p></div>
+<div class="c r" style="--i:0"><h3>Notch-safe controls</h3><p>Margins stay even around the camera cutout, in portrait and in landscape.</p></div>
+<div class="c r" style="--i:1"><h3>Audio mode</h3><p>Turn the video player into an audio screen, with the full equalizer in a bottom sheet.</p></div>
+<div class="c r" style="--i:2"><h3>Round resume button</h3><p>Tap the DHVON emblem to resume what you played last. Its eight bars move while playing.</p></div>
+<div class="c r" style="--i:0"><h3>Delete files and folders</h3><p>Remove files or whole folders from the app. Android asks once for the batch, and deleting is permanent.</p></div>
+</div></div></section>
 
 <section id="themes"><div class="w"><span class="k r">Themes</span><h2 class="r">Make it <span class="g">yours.</span></h2><p class="r">Try it right here. This page wears the same four themes as the app.</p>
 <div class="ch r" id="th"><button class="on" data-th="obsidian">Obsidian</button><button data-th="amoled">AMOLED</button><button data-th="light">Light</button><button data-th="material">Material You</button></div></div></section>
@@ -450,6 +472,10 @@ const od=$('#od'),oc=$('#oc'),oi=$('#oi'),ob=$('#ob');
 $('#oa').innerHTML=ob.innerHTML=tn('trail','bg');
 const oF=()=>{const k=oi.value/100;ob.firstChild.style.filter='contrast('+(1+k*.35).toFixed(3)+') saturate('+(1+k*.55).toFixed(3)+') brightness('+(1-k*.08).toFixed(3)+')';$('#ov').textContent=oi.value+'%'};
 oc.oninput=()=>od.style.setProperty('--x',oc.value+'%');oi.oninput=oF;oF();
+
+/* Audio output demo */
+const AO={usb:['USB DAC connected','Profile: Chu II + USB Cinema','Detected through Android’s own audio-device callback. DHVON never takes exclusive control of the USB port, so the cable’s inline mic and call routing keep working.'],bt:['Bluetooth TWS connected','Profile: KZ Xtra Correction','Detected as a Bluetooth A2DP device. The output path card shows its codec and opens Android’s Bluetooth settings.']},aod=$('#aod');
+$$('[data-ao]').forEach(b=>b.onclick=()=>{const a=AO[b.dataset.ao];$$('[data-ao]').forEach(x=>x.classList.toggle('on',x===b));aod.classList.add('sw');setTimeout(()=>{$('#aot').textContent=a[0];$('#aop').textContent=a[1];aod.textContent=a[2];aod.classList.remove('sw')},180)});
 
 /* Themes */
 const TH=$$('[data-th]'),K=['--ac','--cy','--bg','--card','--el'],rs=document.documentElement;
