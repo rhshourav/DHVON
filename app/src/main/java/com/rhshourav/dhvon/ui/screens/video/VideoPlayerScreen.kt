@@ -426,6 +426,7 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                     onEnded = { if (vm.onVlcEnded()) vlc.restart() },
                     onError = vm::onVlcError,
                     onVideoSize = { w, h -> host.lockOrientationFor(w, h) },
+                    onFirstFrame = vm::onVlcFirstFrame,
                     onAudioFocusLost = { vm.setVlcPlaying(false) },
                     preferEnglishAudio = settings.preferEnglishAudio,
                 )
@@ -475,7 +476,7 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                 HudKind.ZOOM -> Pill("Zoom ${(zoom * 100).roundToInt()}%", Modifier.align(Alignment.Center))
                 HudKind.NONE -> {}
             }
-            if (ui.buffering && !fb.active) CircularProgressIndicator(Modifier.align(Alignment.Center).size(44.dp), color = Color.White, strokeWidth = 3.dp)
+            if (ui.isPreparingVideo || (ui.buffering && !fb.active)) CircularProgressIndicator(Modifier.align(Alignment.Center).size(44.dp), color = Color.White, strokeWidth = 3.dp)
 
             // 5 — controls
             AnimatedVisibility(controlsVisible && !locked, Modifier.fillMaxSize().alpha(1f - 0.5f * extraDim), enter = fadeIn(), exit = fadeOut()) {

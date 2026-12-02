@@ -9,13 +9,16 @@ import com.rhshourav.dhvon.data.media.ArtworkLoader
 import com.rhshourav.dhvon.data.media.MediaRepository
 import com.rhshourav.dhvon.data.settings.AppSettings
 import com.rhshourav.dhvon.data.settings.SettingsRepository
+import com.rhshourav.dhvon.data.update.AppUpdateChecker
 import com.rhshourav.dhvon.data.user.UserDataRepository
 import com.rhshourav.dhvon.player.AudioEffectsController
 import com.rhshourav.dhvon.player.PlaybackController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -28,6 +31,7 @@ class RootViewModel @Inject constructor(
     private val effects: AudioEffectsController,
     private val user: UserDataRepository,
     val artwork: ArtworkLoader,
+    private val updateChecker: AppUpdateChecker,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = settingsRepo.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
@@ -43,4 +47,13 @@ class RootViewModel @Inject constructor(
     fun onMediaAccess() { media.start(); effects.start(); playback.restoreLastSession() }
 
     fun addSafTree(uri: Uri) { viewModelScope.launch { settingsRepo.addSafTree(uri.toString()) } }
+
+    // ---- media notification → Now Playing. A flag rather than an event: a cold start has to survive the splash and the permission screen first.
+    private val _openNowPlaying = MutableStateFlow(false)
+    val openNowPlaying: StateFlow<Boolean> = _openNowPlaying.asStateFlow()
+    fun requestOpenNowPlaying() { _openNowPlaying.value = true }
+    fun consumeOpenNowPlaying() { _openNowPlaying.value = false }
+
+    // One quiet GitHub check per launch; the About screen shows the result.
+    init { viewModelScope.launch { updateChecker.checkForUpdates() } }
 }

@@ -28,8 +28,10 @@ import com.rhshourav.dhvon.domain.durationHint
 import com.rhshourav.dhvon.domain.isVideoItem
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +45,9 @@ import kotlin.random.Random
 
 /** What the round button did when tapped. */
 enum class ResumeResult { NONE, VIDEO, AUDIO }
+
+/** Which screen owns playback: the music Now Playing screen (MainActivity) or VideoPlayerActivity (video mode and audio mode alike). */
+enum class PlayerSurface { MUSIC, VIDEO }
 
 data class QueueEntry(val uri: String, val title: String, val subtitle: String, val isVideo: Boolean, val durationMs: Long)
 
@@ -80,6 +85,11 @@ class PlaybackController @Inject constructor(
     val player: ExoPlayer get() = holder.player
 
     private var queueSaveJob: Job? = null
+    private val _surface = MutableStateFlow(PlayerSurface.MUSIC)
+    /** The screen that owns playback right now — the media notification reopens that one (see DhvonPlaybackService). */
+    val surface: StateFlow<PlayerSurface> = _surface.asStateFlow()
+    /** The queue-building job of the newest open request. A newer request cancels it, so rapid taps can't interleave two queues. */
+    private var openJob: Job? = null
     /** The folder (or pseudo-folder) the current queue was started from — so auto-advance keeps its "last played" up to date. */
     private var queueContext: String? = null
     private var restored = false
@@ -186,6 +196,7 @@ class PlaybackController @Inject constructor(
             if (files.isEmpty()) return@launch
             holder.setDecoderMode(prefs.decoderMode)
             holder.setPreferredAudioLanguage(if (prefs.preferEnglishAudio) "en" else null)
+            _surface.value = if (files[index.coerceIn(files.indices)].isVideo) PlayerSurface.VIDEO else PlayerSurface.MUSIC
             val p = holder.player
             p.setMediaItems(files.map { it.toMediaItem() }, index.coerceIn(files.indices), pos)
             p.playWhenReady = false
@@ -381,7 +392,8 @@ class PlaybackController @Inject constructor(
             ensureService()
             val p = holder.player
             if (!p.isPlaying) { if (p.playbackState == Player.STATE_ENDED) p.seekTo(0); p.play() }
-            return if (cur.isVideo) { openVideoUi(); ResumeResult.VIDEO } else ResumeResult.AUDIO
+            return if (cur.isVideo) { _surface.value = PlayerSurface.VIDEO; openVideoUi(); ResumeResult.VIDEO }
+            else { _surface.value = PlayerSurface.MUSIC; ResumeResult.AUDIO }
         }
         val lib = media.library.value
         val last = userData.recent.first().firstNotNullOfOrNull { e -> lib.find(e.uri) } ?: return ResumeResult.NONE
@@ -424,17 +436,33 @@ class PlaybackController @Inject constructor(
 
     // ------------------------------------------------------------------ starting playback
 
-    /** Opens the video player; resumes from the last saved position when enabled in settings. */
+    /**
+     * Opens the video player; resumes from the last saved position when enabled in settings.
+     * The screen opens first (with a spinner) and the queue is prepared right behind it, so the tap never waits on setup work.
+     */
     fun playVideo(files: List<MediaFile>, index: Int, folderContext: String? = null, openInLastMode: Boolean = false) {
         if (files.isEmpty()) return
-        scope.launch {
-            val resume = if (settings.settings.first().resumePlayback) resumePosition(files[index].uri) else null
+        val first = files[index]
+        _surface.value = PlayerSurface.VIDEO
+        launchVideoUi(first, openInLastMode)
+        openJob?.cancel()
+        openJob = scope.launch {
+            val resume = if (settings.settings.first().resumePlayback) resumePosition(first.uri) else null
             setQueue(files, index, resume ?: C.TIME_UNSET, shuffle = false, folderContext = folderContext)
-            context.startActivity(
-                Intent(context, VideoPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra(VideoPlayerActivity.EXTRA_RESTORE_LAST_MODE, openInLastMode)
-            )
         }
+    }
+
+    /**
+     * Starts the video screen at once with just the file being opened (URI + title) — no I/O. The queue never travels in the Intent:
+     * it already lives in this singleton, and a big folder's worth of URIs could overflow the Binder limit.
+     */
+    private fun launchVideoUi(file: MediaFile, restoreLastMode: Boolean) {
+        context.startActivity(
+            Intent(context, VideoPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(VideoPlayerActivity.EXTRA_RESTORE_LAST_MODE, restoreLastMode)
+                .putExtra(VideoPlayerActivity.EXTRA_OPEN_URI, file.uri)
+                .putExtra(VideoPlayerActivity.EXTRA_OPEN_TITLE, file.title)
+        )
     }
 
     /** Plays [file] inside [list] (queue = every item of the same type, in list order). */
@@ -447,18 +475,22 @@ class PlaybackController @Inject constructor(
     fun playAudio(files: List<MediaFile>, index: Int, shuffle: Boolean = false, folderContext: String? = null) {
         if (files.isEmpty()) return
         val start = if (shuffle) Random.nextInt(files.size) else index.coerceIn(files.indices)
-        scope.launch { setQueue(files, start, C.TIME_UNSET, shuffle, folderContext) }
+        _surface.value = PlayerSurface.MUSIC
+        openJob?.cancel()
+        openJob = scope.launch { setQueue(files, start, C.TIME_UNSET, shuffle, folderContext) }
     }
 
     /** Mixed audio/video queues (playlists). Opens the video screen only when the starting item is a video. */
     fun playMixed(files: List<MediaFile>, index: Int, shuffle: Boolean = false) {
         if (files.isEmpty()) return
         val start = if (shuffle) Random.nextInt(files.size) else index.coerceIn(files.indices)
-        scope.launch {
-            val first = files[start]
+        val first = files[start]
+        _surface.value = if (first.isVideo) PlayerSurface.VIDEO else PlayerSurface.MUSIC
+        if (first.isVideo) launchVideoUi(first, restoreLastMode = false)       // the screen first, the queue right behind it
+        openJob?.cancel()
+        openJob = scope.launch {
             val resume = if (first.isVideo && settings.settings.first().resumePlayback) resumePosition(first.uri) else null
             setQueue(files, start, resume ?: C.TIME_UNSET, shuffle)
-            if (first.isVideo) context.startActivity(Intent(context, VideoPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
     }
 
@@ -471,7 +503,9 @@ class PlaybackController @Inject constructor(
     /** ACTION_VIEW / "Open with DHVON". Audio files opened this way are queued as audio (the video screen shows its audio mode). */
     fun playExternal(uri: String, title: String, isVideo: Boolean = true) {
         val f = MediaFile(0, uri, title, title, 0, 0, 0, "", isVideo = isVideo)
-        scope.launch {
+        _surface.value = PlayerSurface.VIDEO          // the video screen hosts audio files too (its audio mode)
+        openJob?.cancel()
+        openJob = scope.launch {
             val resume = if (settings.settings.first().resumePlayback) resumePosition(uri) else null
             setQueue(listOf(f), 0, resume ?: C.TIME_UNSET, false)
         }
@@ -488,8 +522,9 @@ class PlaybackController @Inject constructor(
         holder.setDecoderMode(prefs.decoderMode)   // rebuilds the player only if the mode actually changed
         holder.setSeekSnap(prefs.seekSnap)
         holder.setPreferredAudioLanguage(if (prefs.preferEnglishAudio) "en" else null)
+        val items = withContext(Dispatchers.Default) { files.map { it.toMediaItem() } }   // a whole folder's worth of items: not on the main thread
         val p = holder.player
-        p.setMediaItems(files.map { it.toMediaItem() }, index, startMs)
+        p.setMediaItems(items, index, startMs)
         if (shuffle) p.shuffleFromCurrent()          // start item first, then every other item once — nothing is skipped
         p.shuffleModeEnabled = shuffle
         p.prepare()

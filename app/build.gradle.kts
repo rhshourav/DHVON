@@ -15,8 +15,8 @@ android {
         applicationId = "com.rhshourav.dhvon"
         minSdk = 26 // PiP + modern MediaStore; covers ~99% of active devices
         targetSdk = 36
-        versionCode = 4
-        versionName = "3.5.0"
+        versionCode = 5
+        versionName = "4.0.0"
         buildConfigField("String", "AUTHOR", "\"rhshourav\"")
         buildConfigField("String", "REPO_URL", "\"https://github.com/rhshourav/DHVON\"")
     }
@@ -57,6 +57,11 @@ android {
         jniLibs { useLegacyPackaging = false; pickFirsts += "**/libc++_shared.so" }
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }
+}
+
+// APK files are named DHVON-<versionName>-<abi>-<buildType>.apk; the <abi> part comes from the splits above (the universal APK says "universal").
+base {
+    archivesName.set("DHVON-${android.defaultConfig.versionName}")
 }
 
 kotlin {

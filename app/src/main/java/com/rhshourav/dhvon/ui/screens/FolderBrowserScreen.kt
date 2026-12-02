@@ -52,6 +52,7 @@ import androidx.lifecycle.viewModelScope
 import com.rhshourav.dhvon.data.local.PlaylistSummary
 import com.rhshourav.dhvon.data.media.MediaRepository
 import com.rhshourav.dhvon.data.media.OpResult
+import com.rhshourav.dhvon.data.media.ThumbnailCache
 import com.rhshourav.dhvon.data.settings.*
 import com.rhshourav.dhvon.data.user.UserDataRepository
 import com.rhshourav.dhvon.domain.MediaFile
@@ -88,6 +89,7 @@ class FolderViewModel @Inject constructor(
     private val settingsRepo: SettingsRepository,
     private val user: UserDataRepository,
     val playback: PlaybackController,
+    val thumbnails: ThumbnailCache,
 ) : ViewModel() {
     val path: String = Routes.decodePath(savedState.get<String>("path").orEmpty())
     val title: String = when (path) {
@@ -256,6 +258,9 @@ fun FolderBrowserScreen(onBack: () -> Unit, onOpenNowPlaying: () -> Unit, vm: Fo
     }
     val lastFile = if (query.isBlank()) ui.items.firstOrNull { it.uri == lastUri } else null
 
+    // Save a thumbnail for every video in the folder in the background, so rows and cards fill in without waiting for the scroll position.
+    LaunchedEffect(ui.items) { vm.thumbnails.precache(ui.items) }
+
     Column(Modifier.fillMaxSize().background(p.background)) {
         // ---- top bar
         Row(Modifier.fillMaxWidth().statusBarsPadding().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -320,6 +325,7 @@ fun FolderBrowserScreen(onBack: () -> Unit, onOpenNowPlaying: () -> Unit, vm: Fo
 
         // ---- content
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            CompositionLocalProvider(LocalThumbnailCache provides vm.thumbnails) {
             when {
                 ui.loaded && ui.items.isEmpty() -> EmptyState(Icons.Rounded.FolderOff, if (query.isNotBlank()) "No matches" else "Nothing here yet", if (query.isNotBlank()) "Try a different search." else "This folder has no playable media.")
                 s.viewMode == ViewMode.GRID -> LazyVerticalGrid(
@@ -331,6 +337,7 @@ fun FolderBrowserScreen(onBack: () -> Unit, onOpenNowPlaying: () -> Unit, vm: Fo
                 else -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(ui.items, key = { it.uri }) { f -> MediaListRow(f, f.uri in orderOf, selecting, { open(f) }, { vm.toggleSelect(f.uri) }, actions = actions, lastPlayed = f.uri == lastUri, selectionOrder = orderOf[f.uri]) }
                 }
+            }
             }
         }
         // ---- ordered multi-select: bottom action bar

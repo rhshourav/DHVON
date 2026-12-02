@@ -27,18 +27,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.video.videoFrameMillis
 import com.rhshourav.dhvon.data.media.ArtworkLoader
+import com.rhshourav.dhvon.data.media.ThumbnailCache
 import com.rhshourav.dhvon.domain.*
 import com.rhshourav.dhvon.player.PlaybackController
 import com.rhshourav.dhvon.player.PlaybackUiState
 import com.rhshourav.dhvon.ui.theme.LocalCompact
 import com.rhshourav.dhvon.ui.theme.LocalDhvon
 import kotlinx.coroutines.delay
+import java.io.File
 
 val LocalArtworkLoader = staticCompositionLocalOf<ArtworkLoader?> { null }
 
@@ -47,6 +51,9 @@ val LocalNewUris = compositionLocalOf<Set<String>> { emptySet() }
 
 /** Folder paths containing at least one NEW file (see RootViewModel.newFolders). */
 val LocalNewFolderPaths = compositionLocalOf<Set<String>> { emptySet() }
+
+/** When provided (Folder view does), video thumbnails come from the pre-saved JPEGs in [ThumbnailCache]; otherwise they are decoded live as before. */
+val LocalThumbnailCache = staticCompositionLocalOf<ThumbnailCache?> { null }
 
 /** Polls the live playback position (the player doesn't push position ticks). */
 @Composable
@@ -192,6 +199,30 @@ fun VideoFrame(uri: String, modifier: Modifier = Modifier) {
     AsyncImage(model = request, contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
 }
 
+/**
+ * Video thumbnail backed by [LocalThumbnailCache]: the saved file is picked up synchronously when it exists; when it doesn't, it is made on
+ * Dispatchers.IO (never more than three at a time) and swapped in. Until then only the placeholder icon shows. Without a cache in scope
+ * this is plain [VideoFrame].
+ */
+@Composable
+fun CachedVideoFrame(file: MediaFile, modifier: Modifier = Modifier) {
+    val cache = LocalThumbnailCache.current
+    if (cache == null) { VideoFrame(file.uri, modifier); return }
+    val ctx = LocalContext.current
+    val saved = remember(file.uri, file.dateModifiedSec) { cache.getCachedFile(file) }
+    val thumb by produceState<File?>(saved, file.uri, file.dateModifiedSec) { if (value == null) value = cache.getOrCreateThumbnail(file) }
+    val f = thumb
+    if (f != null) {
+        val request = remember(f) {
+            ImageRequest.Builder(ctx).data(f.toUri())
+                .diskCachePolicy(CachePolicy.ENABLED).memoryCachePolicy(CachePolicy.ENABLED).crossfade(120).build()
+        }
+        AsyncImage(model = request, contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
+    } else {
+        Box(modifier, contentAlignment = Alignment.Center) { SilverIcon(Icons.Rounded.Movie, null, Modifier.fillMaxSize(0.4f)) }
+    }
+}
+
 @Composable
 fun AudioArt(uri: String, modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(12.dp), sizePx: Int = 256) {
     val p = LocalDhvon.current
@@ -211,7 +242,7 @@ fun MediaThumb(
 ) {
     val p = LocalDhvon.current
     Box(modifier.clip(shape).background(p.elevated)) {
-        if (file.isVideo) VideoFrame(file.uri, Modifier.fillMaxSize()) else AudioArt(file.uri, Modifier.fillMaxSize(), RectangleShape)
+        if (file.isVideo) CachedVideoFrame(file, Modifier.fillMaxSize()) else AudioArt(file.uri, Modifier.fillMaxSize(), RectangleShape)
         if (showPlay) {
             Box(Modifier.align(Alignment.BottomStart).padding(8.dp).size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
                 Icon(if (file.isVideo) Icons.Rounded.PlayArrow else Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(14.dp))

@@ -56,15 +56,26 @@ fun ExpandableColorPicker(
 ) {
     val p = LocalDhvon.current
     var expanded by remember { mutableStateOf(false) }
-    var hue by remember(currentArgb) { mutableFloatStateOf(hsvOf(currentArgb)[0]) }
-    var sat by remember(currentArgb) { mutableFloatStateOf(hsvOf(currentArgb)[1]) }
-    var value by remember(currentArgb) { mutableFloatStateOf(hsvOf(currentArgb)[2]) }
-    var hex by remember(currentArgb) { mutableStateOf(hexOf(currentArgb)) }
+    // hue / sat / value are the picker's own state and are no longer re-created from the RGB value after every commit. RGB has no hue for
+    // white, black and greys (colorToHSV answers 0 = red), and re-keying the state also left the gesture handlers below writing to the old,
+    // orphaned state objects — together that is what snapped the hue bar back to red.
+    val initialHsv = remember { hsvOf(currentArgb) }
+    var hue by remember { mutableFloatStateOf(initialHsv[0]) }
+    var sat by remember { mutableFloatStateOf(initialHsv[1]) }
+    var value by remember { mutableFloatStateOf(initialHsv[2]) }
+    var hex by remember { mutableStateOf(hexOf(currentArgb)) }
 
     fun argb() = Color.hsv(hue, sat, value).toArgb()
     fun fromArgb(c: Int, updateHex: Boolean) {
-        val h = hsvOf(c); hue = h[0]; sat = h[1]; value = h[2]
+        val h = hsvOf(c)
+        if (h[1] > 0.001f && h[2] > 0.001f) hue = h[0]      // white / grey / black carry no hue: keep the one already chosen
+        sat = h[1]; value = h[2]
         if (updateHex) hex = hexOf(c)
+    }
+
+    // An outside change (reset to default, theme switch) re-syncs the picker; the picker's own commits come back with the same RGB and are ignored.
+    LaunchedEffect(currentArgb) {
+        if ((argb() and 0xFFFFFF) != (currentArgb and 0xFFFFFF)) fromArgb(currentArgb, true)
     }
 
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.card).animateContentSize()) {
@@ -109,16 +120,19 @@ fun ExpandableColorPicker(
 /** Saturation (x) × brightness (y) square for the current hue. */
 @Composable
 private fun SvPanel(hue: Float, sat: Float, value: Float, onChange: (Float, Float) -> Unit, onDone: () -> Unit) {
+    // The gesture blocks below live as long as this composable, so they read the latest callbacks instead of capturing the first ones.
+    val changeNow by rememberUpdatedState(onChange)
+    val doneNow by rememberUpdatedState(onDone)
     Canvas(
         Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(12.dp))
-            .pointerInput(Unit) { detectTapGestures { o -> onChange((o.x / size.width).coerceIn(0f, 1f), 1f - (o.y / size.height).coerceIn(0f, 1f)); onDone() } }
+            .pointerInput(Unit) { detectTapGestures { o -> changeNow((o.x / size.width).coerceIn(0f, 1f), 1f - (o.y / size.height).coerceIn(0f, 1f)); doneNow() } }
             .pointerInput(Unit) {
                 detectDragGestures(
-                    onDragStart = { o -> onChange((o.x / size.width).coerceIn(0f, 1f), 1f - (o.y / size.height).coerceIn(0f, 1f)) },
-                    onDragEnd = onDone, onDragCancel = onDone,
+                    onDragStart = { o -> changeNow((o.x / size.width).coerceIn(0f, 1f), 1f - (o.y / size.height).coerceIn(0f, 1f)) },
+                    onDragEnd = { doneNow() }, onDragCancel = { doneNow() },
                 ) { change, _ ->
                     change.consume()
-                    onChange((change.position.x / size.width).coerceIn(0f, 1f), 1f - (change.position.y / size.height).coerceIn(0f, 1f))
+                    changeNow((change.position.x / size.width).coerceIn(0f, 1f), 1f - (change.position.y / size.height).coerceIn(0f, 1f))
                 }
             },
     ) {
@@ -133,14 +147,16 @@ private fun SvPanel(hue: Float, sat: Float, value: Float, onChange: (Float, Floa
 /** Rainbow hue strip. */
 @Composable
 private fun HueBar(hue: Float, onChange: (Float) -> Unit, onDone: () -> Unit) {
+    val changeNow by rememberUpdatedState(onChange)
+    val doneNow by rememberUpdatedState(onDone)
     Canvas(
         Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(15.dp))
-            .pointerInput(Unit) { detectTapGestures { o -> onChange((o.x / size.width * 360f).coerceIn(0f, 359.9f)); onDone() } }
+            .pointerInput(Unit) { detectTapGestures { o -> changeNow((o.x / size.width * 360f).coerceIn(0f, 359.9f)); doneNow() } }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
-                    onDragStart = { o -> onChange((o.x / size.width * 360f).coerceIn(0f, 359.9f)) },
-                    onDragEnd = onDone, onDragCancel = onDone,
-                ) { change, _ -> change.consume(); onChange((change.position.x / size.width * 360f).coerceIn(0f, 359.9f)) }
+                    onDragStart = { o -> changeNow((o.x / size.width * 360f).coerceIn(0f, 359.9f)) },
+                    onDragEnd = { doneNow() }, onDragCancel = { doneNow() },
+                ) { change, _ -> change.consume(); changeNow((change.position.x / size.width * 360f).coerceIn(0f, 359.9f)) }
             },
     ) {
         drawRect(Brush.horizontalGradient((0..6).map { Color.hsv((it * 60f) % 360f, 1f, 1f) }))

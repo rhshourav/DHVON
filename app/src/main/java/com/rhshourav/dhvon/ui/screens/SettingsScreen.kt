@@ -83,7 +83,8 @@ fun SettingsScreen(onBack: () -> Unit, onPickFolder: () -> Unit, onAbout: () -> 
             val effectiveAccent = if (s.accentArgb != 0) s.accentArgb else if (s.accentCyan) 0xFF22C8E8.toInt() else 0xFF5525E8.toInt()
             ExpandableColorPicker(
                 title = "Accent colour", currentArgb = effectiveAccent, presets = AccentPresets.map { it.second },
-                onCommit = { vm.set(Keys.ACCENT_CYAN, false); vm.set(Keys.ACCENT_ARGB, it) },
+                // ARGB first: the effective accent then never flips through the old colour between the two writes (which re-synced the picker).
+                onCommit = { vm.set(Keys.ACCENT_ARGB, it); vm.set(Keys.ACCENT_CYAN, false) },
                 onReset = { vm.set(Keys.ACCENT_CYAN, false); vm.set(Keys.ACCENT_ARGB, 0) },
             )
             Text("Material You theme uses your wallpaper colours instead.", color = p.textSecondary, style = MaterialTheme.typography.bodySmall)

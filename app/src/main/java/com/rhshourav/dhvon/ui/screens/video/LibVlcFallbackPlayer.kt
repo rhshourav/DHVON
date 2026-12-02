@@ -15,8 +15,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -25,7 +27,10 @@ import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /** Lets the video screen's own controls (seek bar, gestures, buttons) drive the VLC engine. */
@@ -44,8 +49,11 @@ private class VlcSession(
     val player: MediaPlayer,
     private val fd: ParcelFileDescriptor?,
 ) {
-    /** stop() can block until the video output is torn down, so it never runs on the UI thread. */
+    private val released = AtomicBoolean(false)
+
+    /** stop() can block until the video output is torn down, so it never runs on the UI thread. Safe to call more than once. */
     fun release() {
+        if (!released.compareAndSet(false, true)) return
         val vlc = libVlc
         val mp = player
         val file = fd
@@ -90,6 +98,30 @@ private class VlcSession(
 }
 
 /**
+ * Receives the [VlcSession] that is built on a background thread (creating LibVLC and opening a content:// descriptor can both block).
+ * If the screen is already gone when it arrives, it is released on the spot; otherwise the surface it is handed to owns it.
+ */
+private class VlcOpening {
+    var session by mutableStateOf<VlcSession?>(null)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    /** Set once the session has been handed to the surface, which then releases it itself. */
+    var handedOver = false
+    private var cancelled = false
+
+    @Synchronized fun deliver(s: VlcSession?) {
+        if (cancelled) { s?.release(); return }
+        if (s == null) failed = true else session = s
+    }
+
+    @Synchronized fun cancel() {
+        cancelled = true
+        if (!handedOver) session?.release()
+    }
+}
+
+/**
  * Software video playback for files Android's MediaCodec can't decode (DivX / Xvid / MS-MPEG4 `.avi`, MPEG-2 `.ts` …).
  * Audio is decoded by VLC too, so DHVON's DSP chain does not apply while this engine is active.
  *
@@ -110,19 +142,24 @@ fun LibVlcFallbackPlayer(
     onEnded: () -> Unit = {},
     onError: (String) -> Unit = {},
     onVideoSize: (width: Int, height: Int) -> Unit = { _, _ -> },
+    onFirstFrame: () -> Unit = {},
     onAudioFocusLost: () -> Unit = {},
     preferEnglishAudio: Boolean = true,
 ) {
     val context = LocalContext.current
-    val session = remember(uri) { VlcSession.open(context, uri, startPositionMs) }
     val errorCb by rememberUpdatedState(onError)
-    if (session == null) {
-        LaunchedEffect(uri) { errorCb("The VLC engine couldn't be started for this file") }
-        return
+    // Creating the LibVLC instance and opening the file descriptor can block, so they run on Dispatchers.IO; the surface appears once ready.
+    val opening = remember(uri) { VlcOpening() }
+    DisposableEffect(opening) { onDispose { opening.cancel() } }
+    LaunchedEffect(opening) {
+        withContext(Dispatchers.IO) { opening.deliver(VlcSession.open(context, uri, startPositionMs)) }
+        if (opening.failed) errorCb("The VLC engine couldn't be started for this file")
     }
+    val session = opening.session ?: return
+    opening.handedOver = true
     VlcSurface(
         session, isPlaying, playbackSpeed, volumePercent, scaleType, handle, modifier,
-        onTimeChanged, onLengthChanged, onEnded, onError, onVideoSize, onAudioFocusLost, preferEnglishAudio,
+        onTimeChanged, onLengthChanged, onEnded, onError, onVideoSize, onFirstFrame, onAudioFocusLost, preferEnglishAudio,
     )
 }
 
@@ -140,6 +177,7 @@ private fun VlcSurface(
     onEnded: () -> Unit,
     onError: (String) -> Unit,
     onVideoSize: (Int, Int) -> Unit,
+    onFirstFrame: () -> Unit,
     onAudioFocusLost: () -> Unit,
     preferEnglishAudio: Boolean,
 ) {
@@ -149,6 +187,7 @@ private fun VlcSurface(
     val endCb by rememberUpdatedState(onEnded)
     val errorCb by rememberUpdatedState(onError)
     val sizeCb by rememberUpdatedState(onVideoSize)
+    val firstFrameCb by rememberUpdatedState(onFirstFrame)
     val speedNow by rememberUpdatedState(speed)
     val englishNow by rememberUpdatedState(preferEnglishAudio)
     val main = remember { Handler(Looper.getMainLooper()) }
@@ -175,6 +214,7 @@ private fun VlcSurface(
                 MediaPlayer.Event.EndReached -> main.post { endCb() }
                 MediaPlayer.Event.EncounteredError -> main.post { errorCb("VLC couldn't play this file either") }
                 MediaPlayer.Event.Vout -> if (e.voutCount > 0) {
+                    main.post { firstFrameCb() }
                     val track = player.currentVideoTrack
                     if (track != null) main.post { sizeCb(track.width, track.height) }
                 }

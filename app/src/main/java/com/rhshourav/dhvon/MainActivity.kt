@@ -2,6 +2,7 @@
 // Created by rhshourav · https://github.com/rhshourav/DHVON · GPL-3.0-or-later
 package com.rhshourav.dhvon
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handleNotificationIntent(intent)   // a restored instance must not replay an old notification tap
         setContent {
             val settings by vm.settings.collectAsStateWithLifecycle()
             val newUris by vm.newUris.collectAsStateWithLifecycle()
@@ -46,5 +48,20 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalArtworkLoader provides vm.artwork, LocalNewUris provides newUris, LocalNewFolderPaths provides newFolders) { DhvonRoot(vm) }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    /** The media notification of a music session asks for Now Playing; the nav shell picks the request up (see RootViewModel). */
+    private fun handleNotificationIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_NOW_PLAYING, false) == true) vm.requestOpenNowPlaying()
+    }
+
+    companion object {
+        const val EXTRA_OPEN_NOW_PLAYING = "dhvon.open_now_playing"
     }
 }

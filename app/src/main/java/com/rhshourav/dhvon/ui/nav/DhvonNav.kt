@@ -134,6 +134,13 @@ private fun MainScaffold(vm: RootViewModel, onPickFolder: () -> Unit) {
         popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true
     }
     val openNowPlaying = { go(Routes.NOW_PLAYING) }
+    val openNowPlayingRequested by vm.openNowPlaying.collectAsStateWithLifecycle()
+    LaunchedEffect(openNowPlayingRequested) {
+        if (openNowPlayingRequested) {
+            if (nav.currentDestination?.route != Routes.NOW_PLAYING) go(Routes.NOW_PLAYING)
+            vm.consumeOpenNowPlaying()
+        }
+    }
     val scope = rememberCoroutineScope()
     val playLast: () -> Unit = {
         scope.launch {

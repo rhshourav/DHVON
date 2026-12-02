@@ -36,7 +36,10 @@ import com.rhshourav.dhvon.ui.screens.video.VideoPlayerScreen
 import com.rhshourav.dhvon.ui.screens.video.VideoPlayerViewModel
 import com.rhshourav.dhvon.ui.theme.DhvonTheme
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -53,6 +56,8 @@ class VideoPlayerActivity : ComponentActivity(), PlayerHost {
     private val vm: VideoPlayerViewModel by viewModels()
     private val inPip = mutableStateOf(false)
     private var settings = AppSettings()
+    /** The lookup of an externally opened file ("Open with"); a newer open cancels the one still in flight. */
+    private var openJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -67,6 +72,7 @@ class VideoPlayerActivity : ComponentActivity(), PlayerHost {
         }
         handleIntent(intent)
         applyLaunchMode(intent)
+        if (savedInstanceState == null) beginOpenIfRequested(intent)   // spinner before the first frame; not again after a process restore
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -90,11 +96,21 @@ class VideoPlayerActivity : ComponentActivity(), PlayerHost {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // The media notification only brings the player back: same file, same position, same mode (video or audio), same picture settings.
+        if (intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false)) return
+        openJob?.cancel()      // a newer open replaces one that is still being looked up
         // A fresh open starts from the phone's own brightness — not from whatever the previous video was dimmed to.
         window.attributes = window.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         vm.resetDisplayToPhoneLevel()
         handleIntent(intent)
         applyLaunchMode(intent)
+        beginOpenIfRequested(intent)
+    }
+
+    /** A video tapped in a list brings its URI and title along: the screen shows them and a spinner while the queue is still being prepared. */
+    private fun beginOpenIfRequested(intent: Intent?) {
+        val uri = intent?.getStringExtra(EXTRA_OPEN_URI) ?: return
+        vm.beginOpen(uri, intent.getStringExtra(EXTRA_OPEN_TITLE))
     }
 
     /**
@@ -103,6 +119,7 @@ class VideoPlayerActivity : ComponentActivity(), PlayerHost {
      */
     private fun applyLaunchMode(intent: Intent?) {
         if (intent == null || intent.action == Intent.ACTION_VIEW) return
+        if (intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false)) return      // keep whichever mode the player was left in
         if (!intent.getBooleanExtra(EXTRA_RESTORE_LAST_MODE, false)) vm.setAudioMode(false)
     }
 
@@ -110,14 +127,25 @@ class VideoPlayerActivity : ComponentActivity(), PlayerHost {
     private fun handleIntent(intent: Intent?) {
         val data = intent?.data ?: return
         if (intent.action != Intent.ACTION_VIEW) return
-        val name = runCatching {
-            contentResolver.query(data, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-        }.getOrNull() ?: data.lastPathSegment ?: "Video"
-        // Audio opened from a file manager gets the audio-mode screen; a video resets it (the activity is single-task).
-        val isAudio = SupportedMediaFormats.classify(name, runCatching { contentResolver.getType(data) }.getOrNull()) == MediaKind.AUDIO
-        vm.setAudioMode(isAudio)
-        playback.playExternal(data.toString(), name.substringBeforeLast('.'), isVideo = !isAudio)
-        playback.markPlayed(data.toString())     // an externally opened file never keeps a NEW badge
+        val uri = data.toString()
+        // First guess from what the sender told us (no I/O), so the first frame already shows the right mode; the exact answer follows below.
+        SupportedMediaFormats.classify(data.lastPathSegment.orEmpty(), intent.type)?.let { vm.setAudioMode(it == MediaKind.AUDIO) }
+        vm.beginOpen(uri)
+        openJob?.cancel()
+        openJob = lifecycleScope.launch {
+            // Provider queries can be slow (document providers, network-backed storage), so they never run on the main thread.
+            val (name, mime) = withContext(Dispatchers.IO) {
+                val n = runCatching {
+                    contentResolver.query(data, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                }.getOrNull() ?: data.lastPathSegment ?: "Video"
+                n to runCatching { contentResolver.getType(data) }.getOrNull()
+            }
+            // Audio opened from a file manager gets the audio-mode screen; a video resets it (the activity is single-task).
+            val isAudio = SupportedMediaFormats.classify(name, mime) == MediaKind.AUDIO
+            vm.setAudioMode(isAudio)
+            playback.playExternal(uri, name.substringBeforeLast('.'), isVideo = !isAudio)
+            playback.markPlayed(uri)     // an externally opened file never keeps a NEW badge
+        }
     }
 
     // ---------------------------------------------------------------- lifecycle: PiP + background audio
@@ -196,5 +224,12 @@ class VideoPlayerActivity : ComponentActivity(), PlayerHost {
     companion object {
         /** Set by the Resume / Open buttons: reopen in the mode (audio or video) you used last. */
         const val EXTRA_RESTORE_LAST_MODE = "dhvon.restore_last_mode"
+
+        /** Set by the media notification: bring the player back exactly as it was (mode, file, position) — never restart it. */
+        const val EXTRA_FROM_NOTIFICATION = "dhvon.from_notification"
+
+        /** Set when a video is tapped in a list: its URI and title, so the screen can show a spinner and the right title at once. */
+        const val EXTRA_OPEN_URI = "dhvon.open_uri"
+        const val EXTRA_OPEN_TITLE = "dhvon.open_title"
     }
 }

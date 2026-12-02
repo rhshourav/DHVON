@@ -34,6 +34,7 @@ import com.rhshourav.dhvon.player.SleepTimer
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -42,6 +43,9 @@ import java.util.Locale
 import javax.inject.Inject
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** How long a video may stay idle / buffering after opening before the LibVLC engine takes over (see armStartupWatchdog). */
+private const val STARTUP_TIMEOUT_MS = 4_000L
 
 data class TrackOption(val id: String, val label: String, val selected: Boolean, val group: Tracks.Group?, val index: Int)
 
@@ -65,6 +69,8 @@ data class VideoUiState(
     val audioDelayMs: Int = 0,
     val notice: String? = null,
     val error: String? = null,
+    /** A video was just opened and has not shown its first frame yet: the screen shows a spinner. */
+    val isPreparingVideo: Boolean = false,
 ) {
     val subtitlesEnabled: Boolean get() = selectedExternal != null || embeddedSubs.any { it.selected }
 }
@@ -106,6 +112,7 @@ class VideoPlayerViewModel @Inject constructor(
         _audioMode.value = on
         modePrefs.edit().putBoolean("audio_mode", on).apply()      // Resume / Open reopen in whichever mode you used last
         holder.setVideoEnabled(!on)
+        if (on) finishOpening()          // audio mode has no picture to wait for
         if (on && _fallback.value.active) {
             // Audio-only never needs the software video engine: hand the soundtrack back to ExoPlayer at the same spot.
             val pos = _vlcPosition.value
@@ -269,6 +276,7 @@ class VideoPlayerViewModel @Inject constructor(
         lastVlcSave = SystemClock.elapsedRealtime()
         _fallback.value = VlcFallbackState(true, item.mediaId, start, reason)
         _ui.update { it.copy(error = null, notice = "Switched to the VLC engine for this file") }
+        armStartupWatchdog()     // VLC gets its own 4 s to show a picture; the spinner never outlives that
     }
 
     /** A headset button or notification "play" reaches the parked ExoPlayer — treat it as play/pause for VLC instead. */
@@ -305,11 +313,62 @@ class VideoPlayerViewModel @Inject constructor(
 
     fun onVlcError(message: String) {
         _fallback.value = VlcFallbackState()
+        finishOpening()
         _ui.update { it.copy(error = message) }
     }
 
+    /** LibVLC created its video output: the first frame is on its way. */
+    fun onVlcFirstFrame() = finishOpening()
+
     private fun saveVlcPosition(finished: Boolean = false) =
         playback.recordExternalPosition(_vlcPosition.value, _vlcDuration.value, finished)
+
+    // ------------------------------------------------------------------ opening a video: spinner + stalled-start watchdog
+
+    /** The video the screen was just opened for, until the player actually holds it (see [publish]). */
+    private var openingUri: String? = null
+    private var openingTitle: String? = null
+    private var startupWatchdog: Job? = null
+
+    /**
+     * A video is being opened (list tap, "Open with"): the spinner shows at once, and the title of the video being opened replaces
+     * whatever the player still holds from before. [armStartupWatchdog] makes sure a start that never happens ends.
+     */
+    fun beginOpen(uri: String? = null, title: String? = null) {
+        if (_audioMode.value) return                       // audio mode has no picture to wait for
+        openingUri = uri; openingTitle = title
+        _ui.update { it.copy(isPreparingVideo = true, error = null) }
+        attached?.let { publish(it) }
+        armStartupWatchdog()
+    }
+
+    /** First frame on screen (ExoPlayer or VLC), an error, or audio mode: nothing left to wait for. */
+    private fun finishOpening() {
+        startupWatchdog?.cancel(); startupWatchdog = null
+        openingUri = null; openingTitle = null
+        if (_ui.value.isPreparingVideo) _ui.update { it.copy(isPreparingVideo = false) }
+        attached?.let { publish(it) }
+    }
+
+    /**
+     * If a video has shown no frame [STARTUP_TIMEOUT_MS] after opening — the player is still idle or buffering — it is handed to the
+     * LibVLC engine; if nothing was loaded at all (or it isn't a video) a short notice replaces an endless spinner.
+     * Entering the fallback re-arms this, so a VLC start that never shows a picture can't spin forever either.
+     */
+    private fun armStartupWatchdog() {
+        startupWatchdog?.cancel()
+        startupWatchdog = viewModelScope.launch {
+            delay(STARTUP_TIMEOUT_MS)
+            if (!_ui.value.isPreparingVideo) return@launch
+            val p = attached
+            val item = p?.currentMediaItem
+            val stalled = p != null && !_audioMode.value && !_fallback.value.active && _ui.value.error == null &&
+                (item == null || (p.playWhenReady && (p.playbackState == Player.STATE_IDLE || p.playbackState == Player.STATE_BUFFERING)))
+            if (stalled && item?.isVideoItem == true) { enterVlcFallback("The video didn't start within 4 seconds"); return@launch }
+            if (stalled) _ui.update { it.copy(notice = "Couldn't open this video") }
+            finishOpening()
+        }
+    }
 
     // ------------------------------------------------------------------ scrubbing (keyframe-snapped drag, exact release)
 
@@ -341,6 +400,7 @@ class VideoPlayerViewModel @Inject constructor(
         p.addListener(this)
         publish(p)
         refreshTracks(p.currentTracks)
+        if (_ui.value.isPreparingVideo) armStartupWatchdog()      // a rebuilt player (decoder switch) gets a fresh 4 s
     }
 
     // ------------------------------------------------------------------ player events
@@ -348,6 +408,12 @@ class VideoPlayerViewModel @Inject constructor(
     override fun onEvents(player: Player, events: Player.Events) = publish(player)
     override fun onTracksChanged(tracks: Tracks) { refreshTracks(tracks); evaluateFallback(tracks); autoSelectEnglishAudio(tracks) }
     override fun onVideoSizeChanged(videoSize: VideoSize) { attached?.let { publish(it) } }
+
+    override fun onRenderedFirstFrame() {
+        val wanted = openingUri
+        if (wanted != null && attached?.currentMediaItem?.mediaId != wanted) return    // a frame of the previous video; the one being opened isn't loaded yet
+        finishOpening()
+    }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         externals.clear(); pending.clear(); embeddedCues = emptyList(); _cues.value = emptyList()
@@ -359,6 +425,12 @@ class VideoPlayerViewModel @Inject constructor(
             _fallback.value = VlcFallbackState()
             _vlcPosition.value = 0L; _vlcDuration.value = 0L; _vlcPlaying.value = true
             if (mediaItem != null) attached?.let { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() }
+        }
+        // A new video (open, next, previous, auto-advance): spinner until its first frame, and the stalled-start watchdog starts over.
+        // Repeat-one is the same file again, not a new open.
+        if (mediaItem != null && mediaItem.isVideoItem && !_audioMode.value && reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+            _ui.update { it.copy(isPreparingVideo = true) }
+            armStartupWatchdog()
         }
     }
 
@@ -390,19 +462,26 @@ class VideoPlayerViewModel @Inject constructor(
             holder.setDecoderMode(DecoderMode.SW)
             _ui.update { it.copy(decoder = DecoderMode.SW, notice = "That decoder couldn't play this file — switched to Software", error = null) }
         } else {
+            finishOpening()
             _ui.update { it.copy(error = error.message ?: "Playback error") }
         }
     }
 
     private fun publish(p: Player) {
         val size = p.videoSize
+        val item = p.currentMediaItem
+        val wanted = openingUri
+        // The screen opens before the queue is ready: until the player holds the video being opened, show that video's title and none of
+        // the previous video's state (its size would also rotate the screen the wrong way).
+        val pending = wanted != null && item?.mediaId != wanted
+        if (wanted != null && !pending) openingUri = null
         _ui.update {
             it.copy(
-                isPlaying = p.isPlaying, buffering = p.playbackState == Player.STATE_BUFFERING,
-                durationMs = p.duration.takeIf { d -> d != C.TIME_UNSET && d > 0 } ?: 0L,
-                title = p.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty(),
-                mediaKey = p.currentMediaItem?.mediaId.orEmpty(),
-                videoWidth = size.width, videoHeight = size.height,
+                isPlaying = p.isPlaying && !pending, buffering = p.playbackState == Player.STATE_BUFFERING && !pending,
+                durationMs = if (pending) 0L else p.duration.takeIf { d -> d != C.TIME_UNSET && d > 0 } ?: 0L,
+                title = if (pending) openingTitle.orEmpty() else item?.mediaMetadata?.title?.toString().orEmpty(),
+                mediaKey = if (pending) wanted.orEmpty() else item?.mediaId.orEmpty(),
+                videoWidth = if (pending) 0 else size.width, videoHeight = if (pending) 0 else size.height,
                 speed = p.playbackParameters.speed, repeatMode = p.repeatMode, shuffleEnabled = p.shuffleModeEnabled, decoder = holder.decoderMode,
             )
         }

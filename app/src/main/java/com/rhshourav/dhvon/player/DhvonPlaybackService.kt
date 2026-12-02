@@ -12,6 +12,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.rhshourav.dhvon.MainActivity
 import com.rhshourav.dhvon.R
+import com.rhshourav.dhvon.VideoPlayerActivity
 import com.rhshourav.dhvon.data.local.PlaybackStateEntity
 import com.rhshourav.dhvon.data.user.UserDataRepository
 import com.rhshourav.dhvon.domain.durationHint
@@ -31,6 +32,7 @@ class DhvonPlaybackService : MediaSessionService() {
     @Inject lateinit var holder: PlayerHolder
     @Inject lateinit var userData: UserDataRepository
     @Inject lateinit var effects: AudioEffectsController
+    @Inject lateinit var playback: PlaybackController
 
     private var session: MediaSession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -43,12 +45,11 @@ class DhvonPlaybackService : MediaSessionService() {
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_dhvon_mono) }
         )
-        val openApp = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val mediaSession = MediaSession.Builder(this, holder.player).setId("dhvon").setSessionActivity(openApp).build()
+        val mediaSession = MediaSession.Builder(this, holder.player).setId("dhvon").build()
         session = mediaSession
+        // Where a tap on the media notification goes follows the screen that owns playback (music Now Playing / the video screen). The first
+        // emission runs inline, so the target is set before the notification is first built.
+        scope.launch { playback.surface.collect { updateNotificationTarget(it == PlayerSurface.VIDEO) } }
         // The UI drives the shared player directly (no MediaController ever connects), so Media3 would never learn about this
         // session and would never post the media notification. Registering it here is what puts the controls
         // on the lock screen / shade — including when video is playing in background-audio mode.
@@ -63,6 +64,29 @@ class DhvonPlaybackService : MediaSessionService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+
+    /**
+     * What a tap on the media notification opens. Music: Now Playing in MainActivity. Video (video mode *or* audio mode, which is the same
+     * activity): VideoPlayerActivity, flagged so it comes back exactly as it was instead of restarting the file or resetting its mode.
+     */
+    private fun updateNotificationTarget(isVideoSession: Boolean) {
+        val intent = if (isVideoSession) {
+            Intent(this, VideoPlayerActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                putExtra(VideoPlayerActivity.EXTRA_FROM_NOTIFICATION, true)
+            }
+        } else {
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING, true)
+            }
+        }
+        val pending = PendingIntent.getActivity(
+            this, if (isVideoSession) 1002 else 1001, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        session?.setSessionActivity(pending)
+    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Keep playing only if audio is actually playing; otherwise there is nothing to keep alive.
