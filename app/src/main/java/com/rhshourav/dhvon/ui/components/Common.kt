@@ -126,6 +126,41 @@ fun GradientBar(fraction: Float, modifier: Modifier = Modifier, height: Dp = 6.d
     }
 }
 
+/**
+ * Small colour-coded pill with the file's extension. Colour = format family: lossless audio amber, lossy audio teal, modern video blue,
+ * legacy / broadcast video rose, anything else slate. Draws nothing when there is no usable extension (e.g. a playlist item that only keeps its title).
+ */
+@Composable
+fun FileTypeBadge(fileName: String, modifier: Modifier = Modifier) {
+    val ext = remember(fileName) { fileName.substringAfterLast('.', "").uppercase().take(6) }
+    if (ext.isBlank() || !ext.all { it.isLetterOrDigit() }) return
+
+    val badgeColor = remember(ext) {
+        when (ext) {
+            "FLAC", "ALAC", "WAV", "APE", "DSD", "DSF" -> Color(0xFFD97706)
+            "MP3", "AAC", "M4A", "OGG", "OPUS", "WMA" -> Color(0xFF0D9488)
+            "MKV", "MP4", "WEBM", "MOV", "M4V" -> Color(0xFF2563EB)
+            "AVI", "TS", "M2TS", "FLV", "WMV", "3GP" -> Color(0xFFE11D48)
+            else -> Color(0xFF64748B)
+        }
+    }
+
+    Text(
+        text = ext,
+        color = badgeColor,
+        fontSize = 9.sp,
+        lineHeight = 11.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(badgeColor.copy(alpha = 0.16f))
+            .border(0.75.dp, badgeColor.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+    )
+}
+
 /** Compact "NEW" pill for files discovered by a scan and not played yet. */
 @Composable
 fun NewBadge(modifier: Modifier = Modifier) {
@@ -333,7 +368,13 @@ fun MediaListRow(
             }
             val sub = if (file.isVideo) listOfNotNull(file.resolutionLabel, formatSize(file.sizeBytes)).joinToString(" • ")
             else listOf(file.artist.ifBlank { "Unknown artist" }, formatDuration(file.durationMs)).joinToString(" • ")
-            Text(if (lastPlayed) "Last played · $sub" else sub, color = if (lastPlayed) p.accent else p.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FileTypeBadge(file.displayName)
+                Text(
+                    if (lastPlayed) "Last played · $sub" else sub, color = if (lastPlayed) p.accent else p.textSecondary,
+                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+            }
         }
         if (actions != null && !selectionMode) MediaMenu(file, actions)
     }
@@ -356,7 +397,13 @@ fun MediaGridCard(
         }
         Spacer(Modifier.height(6.dp))
         Text(file.title, color = if (lastPlayed) p.accent else p.textPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(if (lastPlayed) "Last played" else if (file.isVideo) formatSize(file.sizeBytes) else file.artist.ifBlank { formatDuration(file.durationMs) }, color = p.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FileTypeBadge(file.displayName)
+            Text(
+                if (lastPlayed) "Last played" else if (file.isVideo) formatSize(file.sizeBytes) else file.artist.ifBlank { formatDuration(file.durationMs) },
+                color = p.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+            )
+        }
     }
 }
 
@@ -372,15 +419,18 @@ fun MediaCard(file: MediaFile, onClick: () -> Unit, modifier: Modifier = Modifie
         }
         Spacer(Modifier.height(6.dp))
         Text(file.title, color = p.textPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(formatDuration(file.durationMs), color = p.textSecondary, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FileTypeBadge(file.displayName)
+            Text(formatDuration(file.durationMs), color = p.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        }
     }
 }
 
 // ------------------------------------------------------------------------------------------------ folders
 
-/** The "⋮" on a folder: today just "Delete folder". [onMedia] gives it a dark chip so it stays readable on thumbnails. */
+/** The "⋮" on a folder: "Block & Hide Folder" and / or "Delete folder", whichever is given. [onMedia] gives it a dark chip so it stays readable on thumbnails. */
 @Composable
-private fun FolderMenu(onDelete: () -> Unit, modifier: Modifier = Modifier, onMedia: Boolean = false) {
+private fun FolderMenu(onDelete: (() -> Unit)?, onBlock: (() -> Unit)?, modifier: Modifier = Modifier, onMedia: Boolean = false) {
     val p = LocalDhvon.current
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
@@ -389,14 +439,15 @@ private fun FolderMenu(onDelete: () -> Unit, modifier: Modifier = Modifier, onMe
             modifier = Modifier.size(36.dp).then(if (onMedia) Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)) else Modifier),
         ) { Icon(Icons.Rounded.MoreVert, "Folder options", tint = if (onMedia) Color.White else p.textSecondary, modifier = Modifier.size(20.dp)) }
         DropdownMenu(open, { open = false }, containerColor = p.elevated) {
-            DropdownMenuItem({ Text("Delete folder") }, { open = false; onDelete() }, leadingIcon = { Icon(Icons.Rounded.Delete, null) })
+            if (onBlock != null) DropdownMenuItem({ Text("Block & Hide Folder") }, { open = false; onBlock() }, leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null) })
+            if (onDelete != null) DropdownMenuItem({ Text("Delete folder") }, { open = false; onDelete() }, leadingIcon = { Icon(Icons.Rounded.Delete, null) })
         }
     }
 }
 
 /** [onDelete] adds a "⋮ → Delete folder" menu and makes a long-press do the same. */
 @Composable
-fun FolderRow(folder: MediaFolder, onClick: () -> Unit, modifier: Modifier = Modifier, onDelete: (() -> Unit)? = null) {
+fun FolderRow(folder: MediaFolder, onClick: () -> Unit, modifier: Modifier = Modifier, onDelete: (() -> Unit)? = null, onBlock: (() -> Unit)? = null) {
     val p = LocalDhvon.current
     Row(
         modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onDelete).padding(horizontal = 20.dp, vertical = if (LocalCompact.current) 8.dp else 12.dp),
@@ -412,12 +463,12 @@ fun FolderRow(folder: MediaFolder, onClick: () -> Unit, modifier: Modifier = Mod
             Text(folder.summary, color = p.textSecondary, style = MaterialTheme.typography.bodySmall)
         }
         Text(formatDate(folder.lastModifiedSec), color = p.textSecondary, style = MaterialTheme.typography.labelMedium)
-        if (onDelete != null) FolderMenu(onDelete, Modifier.padding(start = 4.dp))
+        if (onDelete != null || onBlock != null) FolderMenu(onDelete, onBlock, Modifier.padding(start = 4.dp))
     }
 }
 
 @Composable
-fun FolderCard(folder: MediaFolder, onClick: () -> Unit, modifier: Modifier = Modifier, onDelete: (() -> Unit)? = null) {
+fun FolderCard(folder: MediaFolder, onClick: () -> Unit, modifier: Modifier = Modifier, onDelete: (() -> Unit)? = null, onBlock: (() -> Unit)? = null) {
     val p = LocalDhvon.current
     Column(modifier.clip(RoundedCornerShape(16.dp)).background(p.card).combinedClickable(onClick = onClick, onLongClick = onDelete)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.5f).background(p.elevated), contentAlignment = Alignment.Center) {
@@ -431,7 +482,7 @@ fun FolderCard(folder: MediaFolder, onClick: () -> Unit, modifier: Modifier = Mo
                     }
                 }
             }
-            if (onDelete != null) FolderMenu(onDelete, Modifier.align(Alignment.TopEnd).padding(6.dp), onMedia = true)
+            if (onDelete != null || onBlock != null) FolderMenu(onDelete, onBlock, Modifier.align(Alignment.TopEnd).padding(6.dp), onMedia = true)
             if (folder.path in LocalNewFolderPaths.current) NewBadge(Modifier.align(Alignment.TopStart).padding(8.dp))
         }
         Column(Modifier.padding(12.dp)) {
