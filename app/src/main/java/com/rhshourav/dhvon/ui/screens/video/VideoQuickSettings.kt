@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import com.rhshourav.dhvon.data.local.LONG_VIDEO_THRESHOLD_MS
 import com.rhshourav.dhvon.data.settings.AppSettings
 import com.rhshourav.dhvon.data.settings.DecoderMode
 import com.rhshourav.dhvon.ui.components.DhvonChip
@@ -37,7 +38,7 @@ enum class AspectMode(val label: String) {
 
 val SubtitleColors = listOf(Color.White, Color(0xFFFFEB3B), Color(0xFF22C8E8), Color(0xFF7CFC00))
 
-private enum class Page { MAIN, DECODER, SPEED, ASPECT, SUBTITLES, AUDIO, PICTURE, MODE, REPEAT, SLEEP }
+private enum class Page { MAIN, DECODER, SPEED, ASPECT, SUBTITLES, AUDIO, PICTURE, MODE, REPEAT, SLEEP, RESUME }
 
 private fun remainingLabel(ms: Long): String {
     val s = ms / 1000
@@ -55,6 +56,7 @@ fun QuickSettingsMenu(
     vm: VideoPlayerViewModel,
     onLoadSubtitle: () -> Unit,
     onPip: () -> Unit,
+    onSeekCheckpoint: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val p = LocalDhvon.current
@@ -62,6 +64,7 @@ fun QuickSettingsMenu(
     val sleep by vm.sleepTimer.state.collectAsStateWithLifecycle()
     val contrast by vm.contrast.collectAsStateWithLifecycle()
     val blackOffset by vm.blackOffset.collectAsStateWithLifecycle()
+    val checkpoints by vm.checkpoints.collectAsStateWithLifecycle()
 
     Column(
         modifier.width(320.dp).heightIn(max = 360.dp).clip(RoundedCornerShape(20.dp)).background(p.card.copy(alpha = 0.96f))
@@ -78,6 +81,7 @@ fun QuickSettingsMenu(
                 MenuRow("Audio Track", ui.audioTracks.firstOrNull { it.selected }?.label ?: "Default") { page = Page.AUDIO }
                 MenuRow("Play Mode", if (settings.backgroundPlay) "Background" else "Video") { page = Page.MODE }
                 MenuRow("Repeat", when (ui.repeatMode) { Player.REPEAT_MODE_ONE -> "One"; Player.REPEAT_MODE_ALL -> "All"; else -> "Off" }) { page = Page.REPEAT }
+                if (ui.durationMs > LONG_VIDEO_THRESHOLD_MS && checkpoints.isNotEmpty()) MenuRow("Resume points", "${checkpoints.size}") { page = Page.RESUME }
                 MenuRow("Sleep timer", if (!sleep.active) "Off" else if (sleep.endOfTrack) "End of video" else remainingLabel(sleep.remainingMs)) { page = Page.SLEEP }
             }
             Page.DECODER -> {
@@ -204,6 +208,11 @@ fun QuickSettingsMenu(
                         colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = Color.White),
                     ) { Text("Start") }
                 }
+            }
+            Page.RESUME -> {
+                Header("Resume points") { page = Page.MAIN }
+                Text("The last spots you left this video at. Tap one to jump straight back.", color = p.textSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp))
+                checkpoints.forEach { c -> RadioRow(formatCheckpoint(c.positionMs), null, false) { onSeekCheckpoint(c.positionMs) } }
             }
             Page.REPEAT -> {
                 Header("Repeat") { page = Page.MAIN }
