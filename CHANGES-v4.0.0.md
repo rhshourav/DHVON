@@ -14,6 +14,19 @@ feature or bug fix gets a line in both, before building.
 - **Loading spinner** appears the moment a video is tapped and disappears on its first frame.
 - **`DHVON-4.0.0-…` APK names** — debug and release builds are named `DHVON-<version>-<abi>-<buildType>.apk`
   (e.g. `DHVON-4.0.0-universal-release.apk`).
+- **File-type pills** — a small colour-coded pill with the extension (`FLAC`, `MP3`, `MKV`, `MP4`, `OPUS`, `WAV`, `AVI`, …) on list rows,
+  grid cards and carousel cards: lossless audio amber, lossy audio teal, modern video blue, legacy / broadcast video rose, other slate.
+- **Smart Resume & 3-slot resume points** — videos longer than 6 minutes resume at their saved position (5 s in, at least 10 s before the
+  end), also when picked from a folder queue or a playlist or reached by auto-advance / Next / Previous; videos of 6 minutes or less always
+  start at 0:00. Long videos also keep their last three spots (`video_checkpoints`): saved before an accidental restart, a tap on 0:00 or a
+  step back of more than 30 s, on pause, when you leave the player and when you switch videos. They show as one-tap `History` chips above the
+  seek bar (for 6 seconds at the start of a long video if the controls are hidden) and under Quick settings → Resume points.
+- **Auto Short Mix playlist** — a pinned smart playlist "Short Mix (< N min)" with an AUTO badge at the top of Playlists: Play, Shuffle, or open
+  its track list; nothing is written to the playlists table. Settings → Auto short playlist sets the limit (3 / 5 / 10 / 15 / 20 / 30 min,
+  default 10) and the content (all media / audio only / video only).
+- **Blocked folders (Do Not Track)** — "Block & Hide Folder" in a folder's ⋮ menu (Folders tab) hides it in one tap; Settings → Blocked folders
+  lists them with Unblock and an Add folder picker (a scanned folder, or Android's folder picker). Blocked files are left out of library scans,
+  folders, search, NEW badges and the Short Mix, and no watch history, resume point, checkpoint, last-played entry or saved queue is kept for them.
 
 ## Bug Fixes
 
@@ -35,6 +48,9 @@ feature or bug fix gets a line in both, before building.
 - Thumbnail generation is limited to three concurrent decodes; files are written atomically (`.tmp` + rename); keys are
   `SHA-256("<uri>_<dateModified>")`, so an edited file gets a new thumbnail.
 - Video taps pass only the file's URI and title in the Intent; the queue stays in `PlaybackController`.
+- Room schema 3 → 4: new `video_checkpoints` table through an explicit, non-destructive migration.
+- "Continue watching" on Home lists only videos longer than 6 minutes (shorter ones always restart), matching smart resume.
+- The playback recorder no longer saves a position within the first 2 s of a video, so skipping to a video can't erase its resume point.
 
 ## Files Modified
 
@@ -54,6 +70,14 @@ feature or bug fix gets a line in both, before building.
 - `…/ui/screens/video/VideoPlayerScreen.kt`
 - `…/ui/screens/video/VideoPlayerViewModel.kt`
 - `…/ui/screens/video/LibVlcFallbackPlayer.kt`
+- `…/data/local/Database.kt`
+- `…/di/AppModule.kt`
+- `…/data/settings/SettingsRepository.kt`
+- `…/data/user/UserDataRepository.kt`
+- `…/data/media/MediaRepository.kt`
+- `…/ui/screens/PlaylistsScreen.kt`
+- `…/ui/screens/LibraryScreen.kt`
+- `…/ui/screens/video/VideoQuickSettings.kt`
 
 New files:
 
