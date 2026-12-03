@@ -93,7 +93,7 @@ class FolderViewModel @Inject constructor(
 ) : ViewModel() {
     val path: String = Routes.decodePath(savedState.get<String>("path").orEmpty())
     val title: String = when (path) {
-        Routes.ALL_VIDEOS -> "Videos"; Routes.ALL_MUSIC -> "Music"; Routes.FAVORITES -> "Favorites"
+        Routes.ALL_VIDEOS -> "Videos"; Routes.ALL_MUSIC -> "Music"; Routes.FAVORITES -> "Favorites"; Routes.SHORT_MIX -> "Short Mix"
         else -> path.removePrefix("saf:").substringAfterLast('/').ifBlank { path }
     }
 
@@ -117,6 +117,7 @@ class FolderViewModel @Inject constructor(
             Routes.ALL_VIDEOS -> lib.videos
             Routes.ALL_MUSIC -> lib.audios
             Routes.FAVORITES -> lib.all.filter { it.uri in favs }
+            Routes.SHORT_MIX -> MediaRepository.shortMix(lib.all, s.autoShortPlaylistMaxMinutes, s.autoShortPlaylistFilter)
             else -> lib.all.filter { it.folderPath == path }
         }
         val filtered = if (q.isBlank()) base else base.filter { it.title.contains(q, true) || it.artist.contains(q, true) || it.displayName.contains(q, true) }
