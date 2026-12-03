@@ -110,6 +110,12 @@ class LibraryViewModel @Inject constructor(
         _events.send(FileEvent.Message("Folder deleted"))
     }
 
+    /** One tap: the folder leaves the library at once (the settings change triggers a rescan) and Settings → Blocked folders can undo it. */
+    fun blockFolder(folder: MediaFolder) = viewModelScope.launch {
+        settingsRepo.addBlockedFolder(folder.path)
+        _events.send(FileEvent.Message("“${folder.name}” is blocked — undo it in Settings → Blocked folders"))
+    }
+
     fun setCategory(c: FolderCategory) { category.value = c }
     fun setViewMode(m: ViewMode) { viewModelScope.launch { settingsRepo.setEnum(Keys.VIEW, m) } }
 }
@@ -168,11 +174,11 @@ fun LibraryScreen(
         if (ui.loaded && ui.folders.isEmpty()) {
             item { EmptyState(Icons.Rounded.FolderOff, "No folders here", "Try another category, or add a folder with the + button.") }
         } else if (ui.viewMode == ViewMode.LIST) {
-            items(ui.folders, key = { it.path }) { f -> FolderRow(f, { onOpenFolder(f.path) }, onDelete = { deleting = f }) }
+            items(ui.folders, key = { it.path }) { f -> FolderRow(f, { onOpenFolder(f.path) }, onDelete = { deleting = f }, onBlock = { vm.blockFolder(f) }) }
         } else {
             items(ui.folders.chunked(2), key = { it.first().path }) { pair ->
                 Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    pair.forEach { f -> FolderCard(f, { onOpenFolder(f.path) }, Modifier.weight(1f), onDelete = { deleting = f }) }
+                    pair.forEach { f -> FolderCard(f, { onOpenFolder(f.path) }, Modifier.weight(1f), onDelete = { deleting = f }, onBlock = { vm.blockFolder(f) }) }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
