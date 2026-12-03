@@ -22,6 +22,10 @@ object ReleaseHistory {
                 "Video thumbnails are saved to disk, so Folder view shows them straight away and scrolls smoothly",
                 "A loading spinner shows the moment you tap a video, until its first frame appears",
                 "APK files are named DHVON-4.0.0-…",
+                "File-type pills (FLAC, MP3, MKV, MP4, OPUS, WAV, AVI…) colour-coded by format family on list rows, grid cards and carousel cards",
+                "Smart Resume and resume points: videos over 6 minutes pick up where you left off, also inside folder queues and playlists, while videos of 6 minutes or less always start at 0:00; long videos also keep their last 3 spots as one-tap chips on the player and in its settings, saved before an accidental restart or big step back, on pause, and when you leave or switch videos",
+                "Auto Short Mix playlist (shorter than 10 minutes by default) pinned in Playlists with Play and Shuffle; the limit and the content type (all, audio, video) are set in Settings",
+                "Blocked folders (Do Not Track): hide a folder with one tap in Folders and manage the list in Settings; blocked files stay out of the library, NEW badges and the Short Mix and leave no history, resume point or checkpoint",
             ),
             bugFixes = listOf(
                 "Fixed the accent colour picker snapping back to red when you drag the Hue bar",
