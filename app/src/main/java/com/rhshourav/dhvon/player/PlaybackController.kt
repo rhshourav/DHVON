@@ -16,6 +16,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import com.rhshourav.dhvon.VideoPlayerActivity
+import com.rhshourav.dhvon.data.local.LONG_VIDEO_THRESHOLD_MS
 import com.rhshourav.dhvon.data.local.PlaybackStateEntity
 import com.rhshourav.dhvon.data.media.MediaRepository
 import com.rhshourav.dhvon.data.media.SupportedMediaFormats
@@ -109,6 +110,11 @@ class PlaybackController @Inject constructor(
         override fun onIsPlayingChanged(isPlaying: Boolean) { if (!isPlaying) saveSession(fullQueue = false) }
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) { publish(holder.player, rebuildQueue = false) }
 
+        /** Auto-advance, Next / Previous or a pick from the playlist: the video that comes up resumes like one opened from the list. */
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) resumeInQueue(mediaItem)
+        }
+
         /** A queued/restored file that no longer exists shouldn't wedge the player: skip it, or clear the queue. */
         override fun onPlayerError(error: PlaybackException) {
             if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND || error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION) {
@@ -154,6 +160,7 @@ class PlaybackController @Inject constructor(
 
     private fun saveSession(fullQueue: Boolean) {
         val p = holder.player
+        if (p.currentMediaItem?.mediaId?.let { media.isUriBlocked(it) } == true) return      // do not track: no queue is remembered for a blocked file
         val index = p.currentMediaItemIndex.coerceAtLeast(0)
         val pos = positionMs().coerceAtLeast(0L)
         val json = if (fullQueue) {
@@ -447,7 +454,7 @@ class PlaybackController @Inject constructor(
         launchVideoUi(first, openInLastMode)
         openJob?.cancel()
         openJob = scope.launch {
-            val resume = if (settings.settings.first().resumePlayback) resumePosition(first.uri) else null
+            val resume = smartResumeMs(first.uri, first.durationMs)
             setQueue(files, index, resume ?: C.TIME_UNSET, shuffle = false, folderContext = folderContext)
         }
     }
@@ -489,7 +496,7 @@ class PlaybackController @Inject constructor(
         if (first.isVideo) launchVideoUi(first, restoreLastMode = false)       // the screen first, the queue right behind it
         openJob?.cancel()
         openJob = scope.launch {
-            val resume = if (first.isVideo && settings.settings.first().resumePlayback) resumePosition(first.uri) else null
+            val resume = if (first.isVideo) smartResumeMs(first.uri, first.durationMs) else null
             setQueue(files, start, resume ?: C.TIME_UNSET, shuffle)
         }
     }
@@ -506,8 +513,33 @@ class PlaybackController @Inject constructor(
         _surface.value = PlayerSurface.VIDEO          // the video screen hosts audio files too (its audio mode)
         openJob?.cancel()
         openJob = scope.launch {
-            val resume = if (settings.settings.first().resumePlayback) resumePosition(uri) else null
+            val resume = if (isVideo) smartResumeMs(uri, 0L) else if (settings.settings.first().resumePlayback) resumePosition(uri) else null
             setQueue(listOf(f), 0, resume ?: C.TIME_UNSET, false)
+        }
+    }
+
+    /**
+     * Smart resume for VIDEO. A video longer than 6 minutes resumes at its saved position when that is at least 5 s in and at least 10 s
+     * before the end — also when it is picked from a folder queue or a playlist. A video of 6 minutes or less always starts at 0:00,
+     * whatever was saved. Null = start at 0:00. Honours the "Resume playback" setting; never resumes a blocked file.
+     * [durationHintMs] is what the library knows (0 for a file opened from outside); the duration saved with the position fills the gap.
+     */
+    private suspend fun smartResumeMs(uri: String, durationHintMs: Long): Long? {
+        if (!settings.settings.first().resumePlayback || media.isUriBlocked(uri)) return null
+        val saved = userData.positionFor(uri) ?: return null
+        val duration = maxOf(durationHintMs, saved.durationMs)
+        if (duration <= LONG_VIDEO_THRESHOLD_MS) return null
+        return saved.positionMs.takeIf { it in 5_000L..(duration - 10_000L) }
+    }
+
+    /** The queue moved on by itself (or by Next / Previous): look up the new video's saved position and jump to it, unless the user already moved. */
+    private fun resumeInQueue(item: MediaItem?) {
+        val m = item ?: return
+        if (!m.isVideoItem) return
+        scope.launch {
+            val pos = smartResumeMs(m.mediaId, m.durationHint) ?: return@launch
+            val p = holder.player
+            if (p.currentMediaItem?.mediaId == m.mediaId && p.currentPosition < 3_000L) p.seekTo(pos)
         }
     }
 
