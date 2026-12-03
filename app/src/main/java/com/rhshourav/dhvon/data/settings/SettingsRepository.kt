@@ -76,6 +76,12 @@ data class AppSettings(
     val wiredPresetId: String = "",                // profile (built-in name or custom id) for a wired headset; "" = keep current
     val speakerPresetId: String = "",              // profile for the phone speaker; "" = keep current
     val customProfiles: List<UserSoundProfile> = emptyList(),
+    // ---- Auto Short Playlist ("Short Mix", pinned in Playlists)
+    val autoShortPlaylistEnabled: Boolean = true,
+    val autoShortPlaylistMaxMinutes: Int = 10,
+    val autoShortPlaylistFilter: String = "ALL",   // "ALL" | "AUDIO" | "VIDEO"
+    // ---- Folder blocklist ("Do Not Track"): folder paths as the library knows them, or tree URIs picked in Settings
+    val blockedFolderPaths: Set<String> = emptySet(),
 )
 
 /** The equalizer has 14 ISO-spaced bands (31 Hz … 16 kHz). Anything persisted with another length is never indexed blindly. */
@@ -196,6 +202,11 @@ object Keys {
     val CUSTOM_PROFILES = stringPreferencesKey("custom_sound_profiles_json")
     val DSP_CROSSFEED = floatPreferencesKey("dsp_crossfeed")
     val DSP_ACTIVE_CUSTOM = stringPreferencesKey("dsp_active_custom_profile")
+    // ---- Auto Short Playlist + folder blocklist
+    val AUTO_SHORT_ENABLED = booleanPreferencesKey("auto_short_enabled")
+    val AUTO_SHORT_MAX_MIN = intPreferencesKey("auto_short_max_min")
+    val AUTO_SHORT_FILTER = stringPreferencesKey("auto_short_filter")
+    val BLOCKED_FOLDERS = stringSetPreferencesKey("blocked_folders")
     fun lrcFor(uriHash: Int) = stringPreferencesKey("lrc_$uriHash")
 }
 
@@ -258,6 +269,10 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             wiredPresetId = p[Keys.WIRED_PRESET] ?: d.wiredPresetId,
             speakerPresetId = p[Keys.SPEAKER_PRESET] ?: d.speakerPresetId,
             customProfiles = decodeCustomProfiles(p[Keys.CUSTOM_PROFILES].orEmpty()),
+            autoShortPlaylistEnabled = p[Keys.AUTO_SHORT_ENABLED] ?: d.autoShortPlaylistEnabled,
+            autoShortPlaylistMaxMinutes = p[Keys.AUTO_SHORT_MAX_MIN] ?: d.autoShortPlaylistMaxMinutes,
+            autoShortPlaylistFilter = p[Keys.AUTO_SHORT_FILTER] ?: d.autoShortPlaylistFilter,
+            blockedFolderPaths = p[Keys.BLOCKED_FOLDERS] ?: d.blockedFolderPaths,
         )
     }
 
@@ -278,6 +293,8 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
 
     suspend fun addSafTree(uri: String) { store.edit { it[Keys.SAF_TREES] = (it[Keys.SAF_TREES] ?: emptySet()) + uri } }
     suspend fun removeSafTree(uri: String) { store.edit { it[Keys.SAF_TREES] = (it[Keys.SAF_TREES] ?: emptySet()) - uri } }
+    suspend fun addBlockedFolder(path: String) { store.edit { it[Keys.BLOCKED_FOLDERS] = (it[Keys.BLOCKED_FOLDERS] ?: emptySet()) + path } }
+    suspend fun removeBlockedFolder(path: String) { store.edit { it[Keys.BLOCKED_FOLDERS] = (it[Keys.BLOCKED_FOLDERS] ?: emptySet()) - path } }
     suspend fun saveEq(enabled: Boolean, preset: String, levels: List<Int>, bass: Int, virt: Int) {
         store.edit {
             it[Keys.EQ_ON] = enabled; it[Keys.EQ_PRESET] = preset
