@@ -23,8 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -33,10 +35,14 @@ import androidx.lifecycle.viewModelScope
 import com.rhshourav.dhvon.data.local.PlaylistEntity
 import com.rhshourav.dhvon.data.local.PlaylistItemEntity
 import com.rhshourav.dhvon.data.local.PlaylistSummary
+import com.rhshourav.dhvon.data.media.MediaRepository
+import com.rhshourav.dhvon.data.settings.SettingsRepository
 import com.rhshourav.dhvon.data.user.UserDataRepository
 import com.rhshourav.dhvon.data.user.toMediaFile
+import com.rhshourav.dhvon.domain.MediaFile
 import com.rhshourav.dhvon.domain.formatDuration
 import com.rhshourav.dhvon.player.PlaybackController
+import com.rhshourav.dhvon.player.PlayerSurface
 import com.rhshourav.dhvon.ui.components.*
 import com.rhshourav.dhvon.ui.nav.Routes
 import com.rhshourav.dhvon.ui.theme.LocalDhvon
@@ -47,8 +53,21 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import javax.inject.Inject
 
+/** The smart "Short Mix" playlist: stored nowhere, rebuilt from the library whenever the library or the settings change. */
+data class ShortMix(val maxMinutes: Int, val files: List<MediaFile>)
+
 @HiltViewModel
-class PlaylistsViewModel @Inject constructor(private val user: UserDataRepository) : ViewModel() {
+class PlaylistsViewModel @Inject constructor(
+    private val user: UserDataRepository,
+    media: MediaRepository,
+    settingsRepo: SettingsRepository,
+    val playback: PlaybackController,
+) : ViewModel() {
+    /** Null while the Auto Short Playlist is switched off in Settings. Blocked folders are already missing from the library. */
+    val shortMix: StateFlow<ShortMix?> = combine(media.library, settingsRepo.settings) { lib, s ->
+        if (!s.autoShortPlaylistEnabled) null
+        else ShortMix(s.autoShortPlaylistMaxMinutes, MediaRepository.shortMix(lib.all, s.autoShortPlaylistMaxMinutes, s.autoShortPlaylistFilter))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val playlists: StateFlow<List<PlaylistSummary>> = user.playlists.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val favoriteCount: StateFlow<Int> = user.favorites.map { it.size }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
     fun create(name: String) = viewModelScope.launch { user.createPlaylist(name) }
@@ -57,10 +76,11 @@ class PlaylistsViewModel @Inject constructor(private val user: UserDataRepositor
 }
 
 @Composable
-fun PlaylistsScreen(onOpenPlaylist: (Long) -> Unit, onOpenFolder: (String) -> Unit, vm: PlaylistsViewModel = hiltViewModel()) {
+fun PlaylistsScreen(onOpenPlaylist: (Long) -> Unit, onOpenFolder: (String) -> Unit, onOpenNowPlaying: () -> Unit = {}, vm: PlaylistsViewModel = hiltViewModel()) {
     val p = LocalDhvon.current
     val lists by vm.playlists.collectAsStateWithLifecycle()
     val favs by vm.favoriteCount.collectAsStateWithLifecycle()
+    val shortMix by vm.shortMix.collectAsStateWithLifecycle()
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<PlaylistSummary?>(null) }
     var deleting by remember { mutableStateOf<PlaylistSummary?>(null) }
@@ -69,6 +89,14 @@ fun PlaylistsScreen(onOpenPlaylist: (Long) -> Unit, onOpenFolder: (String) -> Un
         LazyColumn(contentPadding = PaddingValues(bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item {
                 Text("Playlists", color = p.textPrimary, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.statusBarsPadding().padding(start = 20.dp, top = 16.dp, bottom = 12.dp))
+            }
+            shortMix?.let { mix ->
+                // playMixed starts the video screen itself when the first item is a video; otherwise Now Playing opens here.
+                fun play(shuffle: Boolean) {
+                    vm.playback.playMixed(mix.files, 0, shuffle)
+                    if (vm.playback.surface.value == PlayerSurface.MUSIC) onOpenNowPlaying()
+                }
+                item { ShortMixRow(mix, onOpen = { onOpenFolder(Routes.SHORT_MIX) }, onPlay = { play(false) }, onShuffle = { play(true) }) }
             }
             item {
                 PlaylistRow(Icons.Rounded.Favorite, "Favorites", "$favs items", Modifier.clickable { onOpenFolder(Routes.FAVORITES) }, null)
@@ -95,6 +123,32 @@ fun PlaylistsScreen(onOpenPlaylist: (Long) -> Unit, onOpenFolder: (String) -> Un
     if (creating) TextInputDialog("New playlist", "", "Name", "Create", { vm.create(it); creating = false }, { creating = false })
     renaming?.let { pl -> TextInputDialog("Rename playlist", pl.name, "Name", "Save", { vm.rename(pl.id, it); renaming = null }, { renaming = null }) }
     deleting?.let { pl -> ConfirmDialog("Delete “${pl.name}”?", "The files themselves are not deleted.", "Delete", { vm.delete(pl.id); deleting = null }, { deleting = null }) }
+}
+
+/** The pinned smart playlist: tap to browse its tracks, or Play / Shuffle straight away. Nothing is written to the playlists table. */
+@Composable
+private fun ShortMixRow(mix: ShortMix, onOpen: () -> Unit, onPlay: () -> Unit, onShuffle: () -> Unit) {
+    val p = LocalDhvon.current
+    val hasItems = mix.files.isNotEmpty()
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(52.dp).clip(RoundedCornerShape(14.dp)).background(p.accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.AutoAwesome, null, tint = p.accent, modifier = Modifier.size(26.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Short Mix (< ${mix.maxMinutes} min)", color = p.textPrimary, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "AUTO", color = Color.White, fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp, maxLines = 1, softWrap = false,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(p.accent).padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            Text("${mix.files.size} item${if (mix.files.size == 1) "" else "s"}", color = p.textSecondary, style = MaterialTheme.typography.bodySmall)
+        }
+        IconButton(onShuffle, enabled = hasItems) { Icon(Icons.Rounded.Shuffle, "Shuffle", tint = if (hasItems) p.textPrimary else p.textSecondary.copy(alpha = 0.4f)) }
+        IconButton(onPlay, enabled = hasItems) { Icon(Icons.Rounded.PlayArrow, "Play", tint = if (hasItems) p.accent else p.textSecondary.copy(alpha = 0.4f)) }
+    }
 }
 
 @Composable
