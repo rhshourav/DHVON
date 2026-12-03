@@ -5,6 +5,10 @@ package com.rhshourav.dhvon.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -32,14 +36,17 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.rhshourav.dhvon.data.media.MediaRepository
 import com.rhshourav.dhvon.data.settings.*
 import com.rhshourav.dhvon.data.user.UserDataRepository
+import com.rhshourav.dhvon.domain.MediaFolder
 import com.rhshourav.dhvon.ui.components.DhvonChip
 import com.rhshourav.dhvon.ui.components.ConfirmDialog
 import com.rhshourav.dhvon.ui.theme.LocalDhvon
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -48,6 +55,7 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     private val repo: SettingsRepository,
     private val user: UserDataRepository,
+    private val media: MediaRepository,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = repo.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     fun <T> set(key: Preferences.Key<T>, value: T) { viewModelScope.launch { repo.set(key, value) } }
@@ -55,6 +63,12 @@ class SettingsViewModel @Inject constructor(
     fun removeTree(uri: String) { viewModelScope.launch { repo.removeSafTree(uri) } }
     fun clearHistory() { viewModelScope.launch { user.clearHistory() } }
     fun resetCustomization() { viewModelScope.launch { repo.resetCustomization() } }
+
+    /** Folders the library currently knows (blocked ones are already gone), for the "Block a folder" picker. */
+    val folders: StateFlow<List<MediaFolder>> = media.library.map { MediaRepository.foldersOf(it.all) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    fun blockFolder(path: String) { viewModelScope.launch { repo.addBlockedFolder(path) } }
+    fun unblockFolder(path: String) { viewModelScope.launch { repo.removeBlockedFolder(path) } }
     fun setHomeSectionVisible(id: String, visible: Boolean) {
         val hidden = settings.value.hiddenHomeSections
         viewModelScope.launch { repo.set(Keys.HIDDEN_HOME, if (visible) hidden - id else hidden + id) }
@@ -69,6 +83,10 @@ fun SettingsScreen(onBack: () -> Unit, onPickFolder: () -> Unit, onAbout: () -> 
     var confirmClear by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
+    val libraryFolders by vm.folders.collectAsStateWithLifecycle()
+    var pickBlocked by remember { mutableStateOf(false) }
+    // The system folder picker: whatever is chosen is stored as given (its tree URI) and compared by its decoded path.
+    val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) vm.blockFolder(uri.toString()) }
 
     Column(Modifier.fillMaxSize().background(p.background)) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -173,12 +191,62 @@ fun SettingsScreen(onBack: () -> Unit, onPickFolder: () -> Unit, onAbout: () -> 
             OutlinedButton({ confirmClear = true }) { Text("Clear watch history", color = p.textPrimary) }
             OutlinedButton({ confirmReset = true }) { Text("Reset all customisation", color = p.textPrimary) }
 
+            Section("Auto short playlist")
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.card).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SwitchRow("Short Mix", "Pins a playlist of short files at the top of Playlists", s.autoShortPlaylistEnabled) { vm.set(Keys.AUTO_SHORT_ENABLED, it) }
+                if (s.autoShortPlaylistEnabled) {
+                    Label("Shorter than")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(3, 5, 10, 15, 20, 30).forEach { m -> DhvonChip("$m min", s.autoShortPlaylistMaxMinutes == m, { vm.set(Keys.AUTO_SHORT_MAX_MIN, m) }) }
+                    }
+                    Label("Content")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("ALL" to "All Media", "AUDIO" to "Audio Only", "VIDEO" to "Video Only").forEach { (id, label) ->
+                            DhvonChip(label, s.autoShortPlaylistFilter == id, { vm.set(Keys.AUTO_SHORT_FILTER, id) })
+                        }
+                    }
+                }
+            }
+
+            Section("Blocked folders (do not track)")
+            Text(
+                "Files in a blocked folder are hidden from the library, never get a NEW badge, stay out of the Short Mix, and leave no watch history, resume point or checkpoint.",
+                color = p.textSecondary, style = MaterialTheme.typography.bodySmall,
+            )
+            if (s.blockedFolderPaths.isEmpty()) Text("No blocked folders.", color = p.textSecondary, style = MaterialTheme.typography.bodySmall)
+            s.blockedFolderPaths.sorted().forEach { entry ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.card).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(blockedLabel(entry), color = p.textPrimary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
+                    TextButton({ vm.unblockFolder(entry) }) { Text("Unblock", color = p.accent) }
+                }
+            }
+            OutlinedButton({ pickBlocked = true }) { Text("Add folder…", color = p.textPrimary) }
+
             Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(p.card).clickable(onClick = onAbout).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("About DHVON", color = p.textPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = p.textSecondary)
             }
         }
     }
+    if (pickBlocked) AlertDialog(
+        onDismissRequest = { pickBlocked = false }, containerColor = p.card, titleContentColor = p.textPrimary, textContentColor = p.textSecondary,
+        title = { Text("Block a folder") },
+        text = {
+            Column {
+                Text("Pick one of your folders, or browse for another.", style = MaterialTheme.typography.bodySmall)
+                LazyColumn(Modifier.heightIn(max = 300.dp)) {
+                    items(libraryFolders, key = { it.path }) { f ->
+                        Column(Modifier.fillMaxWidth().clickable { vm.blockFolder(f.path); pickBlocked = false }.padding(vertical = 10.dp)) {
+                            Text(f.name, color = p.textPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                            Text(f.path.removePrefix("saf:"), color = p.textSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ pickBlocked = false; treePicker.launch(null) }) { Text("Browse…", color = p.accent) } },
+        dismissButton = { TextButton({ pickBlocked = false }) { Text("Cancel", color = p.textSecondary) } },
+    )
     if (confirmReset) ConfirmDialog("Reset customisation?", "Theme, accent, text size, progress bars, gestures and Home layout go back to defaults. Your library, playlists and equalizer are untouched.", "Reset",
         { vm.resetCustomization(); confirmReset = false }, { confirmReset = false })
     if (confirmClear) ConfirmDialog("Clear watch history?", "Resume positions and “Recently played” will be reset. Your files are untouched.", "Clear",
@@ -228,4 +296,11 @@ private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRan
         Row { Text(title, color = p.textPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f)); Text("%.1f×".format(value), color = p.textSecondary, style = MaterialTheme.typography.labelLarge) }
         Slider(value, { onChange((it * 10).toInt() / 10f) }, valueRange = range, colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.elevated))
     }
+}
+
+/** A blocked entry as a person would read it: a path, a "saf:" pseudo-path without the prefix, or a picked folder's decoded tree. */
+private fun blockedLabel(entry: String): String = when {
+    entry.startsWith("content://") -> android.net.Uri.decode(entry).substringAfterLast("tree/").substringBefore("/document/")
+    entry.startsWith("saf:") -> entry.removePrefix("saf:")
+    else -> entry
 }
