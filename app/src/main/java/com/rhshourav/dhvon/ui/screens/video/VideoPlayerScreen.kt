@@ -78,6 +78,8 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.rhshourav.dhvon.R
+import com.rhshourav.dhvon.data.local.LONG_VIDEO_THRESHOLD_MS
+import com.rhshourav.dhvon.data.local.VideoCheckpointEntity
 import com.rhshourav.dhvon.data.settings.ProgressStyle
 import com.rhshourav.dhvon.domain.formatDuration
 import com.rhshourav.dhvon.player.buildTextureViewColorPaint
@@ -196,6 +198,14 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
     val pb by vm.playback.state.collectAsStateWithLifecycle()
     val audioMode by vm.audioMode.collectAsStateWithLifecycle()
     val peaks by vm.peaks.collectAsStateWithLifecycle()
+    val checkpoints by vm.checkpoints.collectAsStateWithLifecycle()
+    // Leaving the screen (home button, another app): remember where a long video was left.
+    val stopOwner = LocalLifecycleOwner.current
+    DisposableEffect(stopOwner) {
+        val observer = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) vm.checkpointNow() }
+        stopOwner.lifecycle.addObserver(observer)
+        onDispose { stopOwner.lifecycle.removeObserver(observer) }
+    }
     val exoPosition by rememberPositionMs(player)
     // LibVLC software fallback: when active, position / duration / play state come from VLC and every control drives it.
     val fb by vm.fallback.collectAsStateWithLifecycle()
@@ -309,12 +319,17 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
         // Transport helpers: while the LibVLC fallback plays, the same buttons, seek bar and gestures drive VLC instead of ExoPlayer.
         fun nowMs(): Long = if (fb.active) vlcPos else player.currentPosition
         fun seekTo(ms: Long) { if (fb.active) { vlc.seekTo(ms); vm.setVlcPosition(ms) } else vm.scrubTo(ms) }
-        fun finishScrub(ms: Long) { if (fb.active) seekTo(ms) else vm.finishScrub(ms) }
+        fun finishScrub(ms: Long) {
+            // ExoPlayer: the ViewModel judges the seek itself. VLC: it only sees the seek through here.
+            if (fb.active) { vm.onUserSeek(if (scrubbing) scrubBase else nowMs(), ms); seekTo(ms) } else vm.finishScrub(ms)
+        }
         fun seekBy(deltaMs: Long) {
             if (fb.active) seekTo((vlcPos + deltaMs).coerceIn(0L, if (durationMs > 0) durationMs else Long.MAX_VALUE)) else vm.skipBy(deltaMs)
         }
         fun togglePlayback() { if (fb.active) vm.toggleVlcPlaying() else vm.togglePlay() }
         fun previous() { if (fb.active && vlcPos > 3_000L) seekTo(0L) else vm.playback.previous() }
+        /** One tap on a saved resume point. The spot we are leaving is saved first if this is a big step back, so the jump can be undone. */
+        fun jumpToCheckpoint(ms: Long) { vm.onUserSeek(nowMs(), ms); seekTo(ms); poke() }
         fun skip(side: Int) {
             val sec = settings.doubleTapSeconds
             if (skipSide == side && SystemClock.uptimeMillis() < skipWindowUntil) skipTotal += sec else { skipSide = side; skipTotal = sec }
@@ -337,6 +352,16 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                     pendingTap?.cancel()
                     pendingTap = scope.launch { delay(280); controlsVisible = !controlsVisible; poke() }
                 }
+            }
+        }
+
+        var startHintShown by remember(ui.mediaKey) { mutableStateOf(false) }
+        var startHintVisible by remember(ui.mediaKey) { mutableStateOf(false) }
+        val hasResumePoints = durationMs > LONG_VIDEO_THRESHOLD_MS && checkpoints.isNotEmpty()
+        LaunchedEffect(ui.mediaKey, hasResumePoints) {
+            if (hasResumePoints && !startHintShown && nowMs() < 15_000L) {
+                startHintShown = true; startHintVisible = true
+                delay(6_000); startHintVisible = false
             }
         }
 
@@ -558,6 +583,9 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
                             .padding(safeInsets).padding(horizontal = 12.dp).padding(top = 12.dp),
                     ) {
+                        if (durationMs > LONG_VIDEO_THRESHOLD_MS && checkpoints.isNotEmpty()) {
+                            CheckpointChips(checkpoints, { jumpToCheckpoint(it.positionMs) }, Modifier.padding(bottom = 6.dp))
+                        }
                         val dur = max(durationMs, 1L)
                         val shown = if (scrubbing) scrubTarget else position
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -568,6 +596,7 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                                 trackColor = Color.White.copy(alpha = 0.25f),
                                 onScrub = { f ->
                                     if (!scrubbing && !fb.active) vm.beginScrub()
+                                    if (!scrubbing) scrubBase = nowMs()
                                     scrubbing = true; scrubTarget = (f * dur).toLong()
                                     val now = SystemClock.uptimeMillis()
                                     if (now - lastScrubSeek > 120) { seekTo(scrubTarget); lastScrubSeek = now }
@@ -600,6 +629,14 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                 }
             }
 
+            // 5b — a long video that opened at the very start while resume points exist (an accidental restart): show them for a few
+            // seconds even with the controls hidden. With the controls showing they are already part of them.
+            AnimatedVisibility(
+                startHintVisible && !locked && !controlsVisible,
+                Modifier.align(Alignment.BottomCenter).padding(safeInsets).padding(bottom = 72.dp),
+                enter = fadeIn(), exit = fadeOut(),
+            ) { CheckpointChips(checkpoints, { jumpToCheckpoint(it.positionMs) }) }
+
             // 6 — quick settings menu
             if (menuOpen) {
                 Box(Modifier.fillMaxSize().clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { menuOpen = false })
@@ -607,6 +644,7 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                     ui, settings, aspect, onAspect = { aspect = it; if (it != AspectMode.ORIGINAL) { zoom = 1f; pan = Offset.Zero } }, vm = vm,
                     onLoadSubtitle = { subtitlePicker.launch(arrayOf("*/*")) },
                     onPip = { menuOpen = false; host.enterPip() },
+                    onSeekCheckpoint = { menuOpen = false; jumpToCheckpoint(it) },
                     modifier = Modifier.align(Alignment.TopEnd).padding(safeInsets).padding(top = 52.dp, end = 12.dp),
                 )
             }
@@ -755,4 +793,27 @@ private fun View.firstTextureView(): TextureView? {
     if (this is TextureView) return this
     if (this is ViewGroup) for (i in 0 until childCount) getChildAt(i).firstTextureView()?.let { return it }
     return null
+}
+
+/** "12:34" or "1:02:03" — the label of a resume point. */
+internal fun formatCheckpoint(ms: Long): String {
+    val s = ms / 1000
+    val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
+}
+
+/** Up to three one-tap resume points: a clock icon and the time to jump back to. */
+@Composable
+private fun CheckpointChips(points: List<VideoCheckpointEntity>, onPick: (VideoCheckpointEntity) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        points.take(3).forEach { c ->
+            Row(
+                Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.18f)).clickable { onPick(c) }.padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(Icons.Rounded.History, "Resume point", tint = Color.White, modifier = Modifier.size(14.dp))
+                Text(formatCheckpoint(c.positionMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
 }
