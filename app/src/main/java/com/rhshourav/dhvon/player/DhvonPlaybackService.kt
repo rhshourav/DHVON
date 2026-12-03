@@ -103,6 +103,8 @@ class DhvonPlaybackService : MediaSessionService() {
     }
 }
 
+private const val MIN_SAVE_POSITION_MS = 2_000L
+
 /** Saves resume position every 5 s while playing, on pause, and on end/auto-advance. */
 class PlaybackRecorder(private val repo: UserDataRepository, private val scope: CoroutineScope) : Player.Listener {
     private var player: Player? = null
@@ -131,6 +133,9 @@ class PlaybackRecorder(private val repo: UserDataRepository, private val scope: 
     private fun save(finished: Boolean = false) {
         val p = player ?: return
         val item = p.currentMediaItem ?: return
+        // A video that has just started (or was skipped to) sits at ~0:00 and buffers: saving that would erase the resume point smart resume
+        // is about to read. Only an explicit "finished" resets the position.
+        if (!finished && p.currentPosition < MIN_SAVE_POSITION_MS) return
         val duration = p.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: item.durationHint
         persist(item, if (finished) 0L else p.currentPosition, duration)
     }
