@@ -5,6 +5,12 @@ package com.rhshourav.dhvon.data.local
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
+/** Videos longer than this are "long": they resume where you left off and keep up to three resume points. Shorter ones always start at 0:00. */
+const val LONG_VIDEO_THRESHOLD_MS = 6L * 60L * 1000L
+
+/** Resume points closer together than this share one slot, so pausing several times in the same minute updates a point instead of flooding. */
+const val CHECKPOINT_BUCKET_MS = 20_000L
+
 /** Resume position + recently-played history. One row per media URI. */
 @Entity(tableName = "playback_state")
 data class PlaybackStateEntity(
@@ -61,6 +67,15 @@ data class FolderLastPlayedEntity(@PrimaryKey val folderPath: String, val uri: S
 @Entity(tableName = "known_media")
 data class KnownMediaEntity(@PrimaryKey val uri: String, val firstSeenAt: Long, val isNew: Boolean)
 
+/** One of the last three spots a long video was left at (see LONG_VIDEO_THRESHOLD_MS). [bucketSec] is positionMs / CHECKPOINT_BUCKET_MS — a slot number, not seconds. */
+@Entity(tableName = "video_checkpoints", primaryKeys = ["uri", "bucketSec"])
+data class VideoCheckpointEntity(
+    val uri: String,
+    val bucketSec: Long,
+    val positionMs: Long,
+    val savedAt: Long,
+)
+
 data class PlaylistSummary(val id: Long, val name: String, val itemCount: Int)
 
 @Dao
@@ -69,7 +84,8 @@ interface PlaybackDao {
     @Query("SELECT * FROM playback_state WHERE uri = :uri") suspend fun get(uri: String): PlaybackStateEntity?
     @Query("SELECT * FROM playback_state ORDER BY updatedAt DESC LIMIT :limit")
     fun recent(limit: Int): Flow<List<PlaybackStateEntity>>
-    @Query("SELECT * FROM playback_state WHERE isVideo = 1 AND positionMs > 5000 AND durationMs > 0 AND positionMs < durationMs * 0.95 ORDER BY updatedAt DESC LIMIT :limit")
+    // Same rule as smart resume: only long videos resume, so only they are offered as "Continue watching".
+    @Query("SELECT * FROM playback_state WHERE isVideo = 1 AND positionMs > 5000 AND durationMs > $LONG_VIDEO_THRESHOLD_MS AND positionMs <= durationMs - 10000 ORDER BY updatedAt DESC LIMIT :limit")
     fun continueWatching(limit: Int): Flow<List<PlaybackStateEntity>>
     @Query("DELETE FROM playback_state WHERE uri IN (:uris)") suspend fun delete(uris: List<String>)
     @Query("DELETE FROM playback_state") suspend fun clear()
@@ -120,10 +136,38 @@ interface KnownMediaDao {
     @Query("UPDATE known_media SET isNew = 0 WHERE uri = :uri") suspend fun markPlayed(uri: String)
 }
 
+@Dao
+interface VideoCheckpointDao {
+    @Query("SELECT * FROM video_checkpoints WHERE uri = :uri ORDER BY savedAt DESC LIMIT 3")
+    fun observeCheckpoints(uri: String): Flow<List<VideoCheckpointEntity>>
+
+    @Query("SELECT * FROM video_checkpoints WHERE uri = :uri ORDER BY savedAt DESC LIMIT 3")
+    suspend fun getCheckpoints(uri: String): List<VideoCheckpointEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(checkpoint: VideoCheckpointEntity)
+
+    /** Keeps only the three most recently saved points of [uri]. */
+    @Query("""
+        DELETE FROM video_checkpoints
+        WHERE uri = :uri AND bucketSec NOT IN (
+            SELECT bucketSec FROM video_checkpoints WHERE uri = :uri ORDER BY savedAt DESC LIMIT 3
+        )
+    """)
+    suspend fun trimToThree(uri: String)
+
+    @Query("DELETE FROM video_checkpoints WHERE uri = :uri")
+    suspend fun clearForUri(uri: String)
+
+    @Query("DELETE FROM video_checkpoints")
+    suspend fun clearAll()
+}
+
 @Database(
     entities = [PlaybackStateEntity::class, FavoriteEntity::class, PlaylistEntity::class,
-        PlaylistItemEntity::class, FolderHistoryEntity::class, FolderLastPlayedEntity::class, KnownMediaEntity::class],
-    version = 3,
+        PlaylistItemEntity::class, FolderHistoryEntity::class, FolderLastPlayedEntity::class, KnownMediaEntity::class,
+        VideoCheckpointEntity::class],
+    version = 4,
     exportSchema = false,
 )
 abstract class DhvonDatabase : RoomDatabase() {
@@ -133,4 +177,5 @@ abstract class DhvonDatabase : RoomDatabase() {
     abstract fun folderHistory(): FolderHistoryDao
     abstract fun folderLastPlayed(): FolderLastPlayedDao
     abstract fun knownMedia(): KnownMediaDao
+    abstract fun videoCheckpoints(): VideoCheckpointDao
 }
