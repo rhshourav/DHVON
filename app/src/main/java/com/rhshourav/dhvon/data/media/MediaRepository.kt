@@ -76,26 +76,47 @@ class MediaRepository @Inject constructor(
     private val mutex = Mutex()
     private var started = false
 
+    // ---- folder blocklist ("Do Not Track")
+    @Volatile private var blockedNow: Set<String> = emptySet()
+    /** URIs of files the last scan hid because their folder is blocked. A MediaStore URI has no path in it, so this is how a playing file is recognised. */
+    @Volatile private var blockedUris: Set<String> = emptySet()
+    private var lastBlocked: Set<String> = emptySet()
+
+    init { scope.launch { settings.settings.map { it.blockedFolderPaths }.distinctUntilChanged().collect { blockedNow = it } } }
+
+    /** True for a file inside a blocked folder: no history, resume point, checkpoint, NEW badge or last-played entry is kept for it. */
+    fun isUriBlocked(uri: String): Boolean = uri in blockedUris || isBlocked(uri, blockedNow)
+    fun isFolderBlocked(path: String): Boolean = isBlocked(path, blockedNow)
+
     /** Begin indexing + live updates. Call once permission is granted (safe to call repeatedly). */
     fun start() {
         if (started) return
         started = true
         scope.launch {
-            val saf = settings.settings.map { it.safTrees }.distinctUntilChanged().map { }
+            val saf = settings.settings.map { it.safTrees to it.blockedFolderPaths }.distinctUntilChanged().map { }   // a new / removed folder or block rescans
             merge(flowOf(Unit), mediaChanges(), saf).debounce(700).collect { refresh() }
         }
     }
 
     suspend fun refresh() = mutex.withLock {
-        val trees = settings.settings.first().safTrees
+        val prefs = settings.settings.first()
+        val trees = prefs.safTrees
+        val blocked = prefs.blockedFolderPaths
+        val justUnblocked = lastBlocked - blocked      // their files were hidden until now: showing up is not "new"
+        lastBlocked = blocked
+        val hidden = HashSet<String>()
         val lib = withContext(Dispatchers.IO) {
             val a = runCatching { queryAudio() }.getOrDefault(emptyList()).toMutableList()
             val v = runCatching { queryVideos(a) }.getOrDefault(emptyList()).toMutableList()   // audio-only formats found under Video go to [a]
-            runCatching { queryExtraFiles(v, a) }
-            trees.forEach { runCatching { scanTree(it.toUri(), v, a) } }
-            Library(v.sortedByDescending { it.dateModifiedSec }, a.sortedByDescending { it.dateModifiedSec }, true)
+            runCatching { queryExtraFiles(v, a, blocked) }
+            trees.forEach { runCatching { scanTree(it.toUri(), v, a, blocked) } }
+            // Blocked folders never reach the library, so folders, search, Home, favourites, NEW badges and the Short Mix all skip them.
+            fun visible(list: List<MediaFile>) =
+                if (blocked.isEmpty()) list else list.filter { f -> !isBlocked(f.folderPath, blocked).also { if (it) hidden += f.uri } }
+            Library(visible(v).sortedByDescending { it.dateModifiedSec }, visible(a).sortedByDescending { it.dateModifiedSec }, true)
         }
-        runCatching { trackNewMedia(lib.all) }
+        blockedUris = hidden
+        runCatching { trackNewMedia(lib.all, justUnblocked) }
         _library.value = lib
     }
 
@@ -105,13 +126,13 @@ class MediaRepository @Inject constructor(
      *  - later scans: every URI not seen before is recorded with isNew = true. Known URIs are never touched, so played or
      *    already-seen files are not re-tagged. A scan that found nothing is ignored so a transient empty result can't become the baseline.
      */
-    private suspend fun trackNewMedia(files: List<MediaFile>) {
+    private suspend fun trackNewMedia(files: List<MediaFile>, justUnblocked: Set<String> = emptySet()) {
         if (files.isEmpty()) return
         val known = knownMedia.allUris().toHashSet()
         val baseline = known.isEmpty()
         val now = System.currentTimeMillis()
-        val fresh = files.asSequence().map { it.uri }.distinct().filter { it !in known }
-            .map { KnownMediaEntity(uri = it, firstSeenAt = now, isNew = !baseline) }.toList()
+        val fresh = files.asSequence().distinctBy { it.uri }.filter { it.uri !in known }
+            .map { KnownMediaEntity(uri = it.uri, firstSeenAt = now, isNew = !baseline && !isBlocked(it.folderPath, justUnblocked)) }.toList()
         if (fresh.isNotEmpty()) knownMedia.insertAll(fresh)
     }
 
@@ -212,7 +233,7 @@ class MediaRepository @Inject constructor(
      * scanner below understands the same extensions.
      */
     @Suppress("DEPRECATION")
-    private fun queryExtraFiles(videos: MutableList<MediaFile>, audios: MutableList<MediaFile>) {
+    private fun queryExtraFiles(videos: MutableList<MediaFile>, audios: MutableList<MediaFile>, blocked: Set<String> = emptySet()) {
         val known = HashSet<Long>().apply { videos.forEach { add(it.id) }; audios.forEach { add(it.id) } }
         val exts = SupportedMediaFormats.QUERYABLE_EXTENSIONS
         val nameCol = MediaStore.MediaColumns.DISPLAY_NAME
@@ -237,6 +258,7 @@ class MediaRepository @Inject constructor(
                 val name = cur.getString(iName) ?: continue
                 val mime = cur.getString(iMime).orEmpty()
                 val kind = SupportedMediaFormats.classify(name, mime) ?: continue
+                if (blocked.isNotEmpty() && isBlocked(cur.getString(iData).orEmpty().substringBeforeLast('/', "Unknown"), blocked)) continue   // before the costly probe
                 val size = cur.getLong(iSize)
                 val date = cur.getLong(iDate)
                 val uri = ContentUris.withAppendedId(filesUri, id)
@@ -257,11 +279,12 @@ class MediaRepository @Inject constructor(
     // ---------------------------------------------------------------- SAF fallback
 
     /** Walks a persisted SAF tree with one projected query per directory (much faster than DocumentFile). */
-    private fun scanTree(tree: Uri, videos: MutableList<MediaFile>, audios: MutableList<MediaFile>) {
+    private fun scanTree(tree: Uri, videos: MutableList<MediaFile>, audios: MutableList<MediaFile>, blocked: Set<String> = emptySet()) {
         val rootId = DocumentsContract.getTreeDocumentId(tree)
         val rootName = rootId.substringAfter(':').ifBlank { "Storage" }
         fun walk(docId: String, path: String, depth: Int) {
             if (depth > 8) return
+            if (blocked.isNotEmpty() && isBlocked("saf:$path", blocked)) return      // a blocked folder is not even walked
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
             val cols = arrayOf(
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -382,5 +405,60 @@ class MediaRepository @Inject constructor(
                     category = categorize(path, name),
                 )
             }.sortedByDescending { it.lastModifiedSec }
+
+        /** The smart "Short Mix": everything shorter than [maxMinutes] (and at least a second), newest first. [filter] is "ALL", "AUDIO" or "VIDEO". */
+        fun shortMix(files: List<MediaFile>, maxMinutes: Int, filter: String): List<MediaFile> {
+            val limit = maxMinutes * 60_000L
+            return files.filter { f ->
+                f.durationMs in 1_000L until limit && when (filter) { "AUDIO" -> !f.isVideo; "VIDEO" -> f.isVideo; else -> true }
+            }.sortedByDescending { it.dateModifiedSec }
+        }
+
+        /**
+         * True when [uriOrPath] lies inside one of the [blockedSet] folders. Understands folder paths, file:// URIs, the "saf:" pseudo-paths
+         * folders added with "Add folder" are listed under, and document / tree URIs of the external-storage provider (compared by their
+         * decoded path). A MediaStore content:// URI carries no path, so those are recognised by [isUriBlocked] instead.
+         */
+        fun isBlocked(uriOrPath: String, blockedSet: Set<String>): Boolean {
+            if (blockedSet.isEmpty() || uriOrPath.isBlank()) return false
+            if (uriOrPath in blockedSet) return true
+            val forms = pathForms(uriOrPath)
+            if (forms.isEmpty()) return false
+            return blockedSet.any { entry -> pathForms(entry).any { folder -> forms.any { it.isInside(folder) } } }
+        }
+
+        private val PRIMARY_ALIAS = Regex("^/(sdcard|storage/self/primary)(?=/|$)")
+
+        private fun String.isInside(folder: String): Boolean =
+            equals(folder, ignoreCase = true) || (length > folder.length && this[folder.length] == '/' && startsWith(folder, ignoreCase = true))
+
+        private fun canonical(path: String): String = path.trimEnd('/').replace(PRIMARY_ALIAS, "/storage/emulated/0")
+
+        private fun pathForms(raw: String): List<String> {
+            val s = raw.trim()
+            return when {
+                s.startsWith("saf:") -> listOf(s.trimEnd('/'))
+                s.startsWith("/") -> listOf(canonical(s))
+                s.startsWith("file://") -> listOf(canonical(Uri.decode(s.removePrefix("file://"))))
+                s.startsWith("content://") -> documentForms(s)
+                else -> emptyList()
+            }
+        }
+
+        /** "…/tree/primary%3AMovies%2FX[/document/…]" → the real path and the "saf:" pseudo-path of the same folder or file. */
+        private fun documentForms(s: String): List<String> {
+            val uri = Uri.parse(s)
+            if (uri.authority != "com.android.externalstorage.documents") return emptyList()
+            val seg = uri.pathSegments
+            val at = seg.lastIndexOf("document").takeIf { it >= 0 } ?: seg.indexOf("tree").takeIf { it >= 0 } ?: return emptyList()
+            val id = seg.getOrNull(at + 1) ?: return emptyList()
+            val volume = id.substringBefore(':')
+            val rel = id.substringAfter(':', "").trim('/')
+            val root = if (volume == "primary") "/storage/emulated/0" else "/storage/$volume"
+            return buildList {
+                add(if (rel.isEmpty()) root else "$root/$rel")
+                if (rel.isNotEmpty()) add("saf:$rel")
+            }
+        }
     }
 }
