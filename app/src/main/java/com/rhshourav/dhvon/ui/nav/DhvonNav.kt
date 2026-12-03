@@ -60,6 +60,7 @@ object Routes {
     const val ALL_VIDEOS = "@videos"
     const val ALL_MUSIC = "@music"
     const val FAVORITES = "@favorites"
+    const val SHORT_MIX = "@shortmix"
 
     /** Folder paths contain '/', so they're sent URL-safe-base64 encoded (exact round-trip, no escaping surprises). */
     fun folder(path: String) = "folder/" + Base64.encodeToString(path.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
@@ -183,7 +184,7 @@ private fun MainScaffold(vm: RootViewModel, onPickFolder: () -> Unit) {
                 LibraryScreen(onOpenFolder = { go(Routes.folder(it)) }, onSearch = { go(Routes.SEARCH) }, onPickFolder = onPickFolder)
             }
             composable(Routes.PLAYLISTS) {
-                PlaylistsScreen(onOpenPlaylist = { go(Routes.playlist(it)) }, onOpenFolder = { go(Routes.folder(it)) })
+                PlaylistsScreen(onOpenPlaylist = { go(Routes.playlist(it)) }, onOpenFolder = { go(Routes.folder(it)) }, onOpenNowPlaying = { openNowPlaying() })
             }
             composable(Routes.MORE) { MoreScreen(onNavigate = ::go, onSwitchTab = ::goTop) }
             composable(Routes.FOLDER, arguments = listOf(navArgument("path") { type = NavType.StringType })) {
