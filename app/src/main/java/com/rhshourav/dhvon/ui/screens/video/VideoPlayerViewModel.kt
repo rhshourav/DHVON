@@ -19,12 +19,15 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.MediaItem
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
+import com.rhshourav.dhvon.data.local.LONG_VIDEO_THRESHOLD_MS
+import com.rhshourav.dhvon.data.local.VideoCheckpointEntity
 import com.rhshourav.dhvon.data.media.AudioTrackPicker
 import com.rhshourav.dhvon.data.media.SubtitleParser
 import com.rhshourav.dhvon.data.media.WaveformExtractor
 import com.rhshourav.dhvon.data.media.SubtitleTrackEngine
 import com.rhshourav.dhvon.data.media.SupportedMediaFormats
 import com.rhshourav.dhvon.data.settings.*
+import com.rhshourav.dhvon.data.user.UserDataRepository
 import com.rhshourav.dhvon.player.AudioEffectsController
 import com.rhshourav.dhvon.player.PlaybackController
 import com.rhshourav.dhvon.domain.durationHint
@@ -92,6 +95,7 @@ class VideoPlayerViewModel @Inject constructor(
     val effects: AudioEffectsController,
     private val waveform: WaveformExtractor,
     val sleepTimer: SleepTimer,   // public: the quick-settings sleep page reads its state
+    private val userData: UserDataRepository,
 ) : ViewModel(), Player.Listener {
 
     val playerFlow = holder.playerFlow
@@ -281,14 +285,15 @@ class VideoPlayerViewModel @Inject constructor(
 
     /** A headset button or notification "play" reaches the parked ExoPlayer — treat it as play/pause for VLC instead. */
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (!playWhenReady && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM && !_fallback.value.active) checkpointNow()   // paused
         if (_fallback.value.active && playWhenReady) {
             attached?.pause()
             _vlcPlaying.update { !it }
         }
     }
 
-    fun setVlcPlaying(on: Boolean) { _vlcPlaying.value = on }
-    fun toggleVlcPlaying() { _vlcPlaying.update { !it } }
+    fun setVlcPlaying(on: Boolean) { _vlcPlaying.value = on; if (!on) checkpointNow() }
+    fun toggleVlcPlaying() { _vlcPlaying.update { !it }; if (!_vlcPlaying.value) checkpointNow() }
     fun setVlcPosition(ms: Long) { _vlcPosition.value = ms }
     fun onVlcLength(ms: Long) { if (ms > 0) _vlcDuration.value = ms }
 
@@ -370,10 +375,59 @@ class VideoPlayerViewModel @Inject constructor(
         }
     }
 
+    // ------------------------------------------------------------------ resume points (last 3 spots of a long video)
+
+    /** The saved resume points of the video on screen, most recent first (empty for short or blocked videos). */
+    val checkpoints: StateFlow<List<VideoCheckpointEntity>> = _ui.map { it.mediaKey }.distinctUntilChanged()
+        .flatMapLatest { key -> if (key.isEmpty()) flowOf(emptyList()) else userData.checkpoints(key) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Where a drag on the seek bar started; the drag is judged once, when it ends (not on every preview step). */
+    private var scrubOriginMs: Long? = null
+    /** Seeks right after the user's own seek was judged are its echoes (preview steps, the final exact seek): not judged again. */
+    private var seekQuietUntil = 0L
+
+    private fun positionNow(): Long = if (_fallback.value.active) _vlcPosition.value else attached?.currentPosition ?: 0L
+
+    private fun durationNow(p: Player, item: MediaItem): Long =
+        if (_fallback.value.active) _vlcDuration.value else p.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: item.durationHint
+
+    /** Saves [positionMs] of [item] as a resume point — only for a video over 6 min, 15 s in and 10 s before the end (the repository re-checks, and skips blocked files). */
+    private fun saveCheckpoint(item: MediaItem, positionMs: Long, durationMs: Long) {
+        if (!item.isVideoItem || durationMs <= LONG_VIDEO_THRESHOLD_MS || positionMs !in 15_000L..(durationMs - 10_000L)) return
+        val uri = item.mediaId
+        viewModelScope.launch { userData.saveCheckpoint(uri, positionMs, durationMs) }
+    }
+
+    /** Remembers where the video is right now: called on pause, when the screen is left, and by the VLC engine's pause. */
+    fun checkpointNow() {
+        val p = attached ?: return
+        val item = p.currentMediaItem ?: return
+        saveCheckpoint(item, positionNow(), durationNow(p, item))
+    }
+
+    /**
+     * The user is moving from [fromMs] to [toMs]. A step back of more than 30 s, a tap on 0:00 or a restart saves [fromMs] first, so an
+     * accidental restart can be undone with one tap on a resume point.
+     */
+    fun onUserSeek(fromMs: Long, toMs: Long) {
+        seekQuietUntil = SystemClock.elapsedRealtime() + 1_500L
+        if (toMs <= 1_000L || toMs < fromMs - 30_000L) {
+            val p = attached ?: return
+            val item = p.currentMediaItem ?: return
+            saveCheckpoint(item, fromMs, durationNow(p, item))
+        }
+    }
+
     // ------------------------------------------------------------------ scrubbing (keyframe-snapped drag, exact release)
 
-    fun beginScrub() = holder.beginScrub()
-    fun finishScrub(targetMs: Long) = holder.finishScrub(targetMs)
+    fun beginScrub() { holder.beginScrub(); if (scrubOriginMs == null) scrubOriginMs = positionNow() }
+    fun finishScrub(targetMs: Long) {
+        val from = scrubOriginMs ?: positionNow()      // a plain tap on the bar has no drag: the position is still the pre-seek one here
+        scrubOriginMs = null
+        onUserSeek(from, targetMs)
+        holder.finishScrub(targetMs)
+    }
 
     /** Double-tap / button skip: snap to the nearest keyframe for speed, then restore the configured precision. */
     fun skipBy(deltaMs: Long) {
@@ -436,6 +490,16 @@ class VideoPlayerViewModel @Inject constructor(
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
         if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) pending.clear()
+        if (reason != Player.DISCONTINUITY_REASON_SEEK || _fallback.value.active) return
+        val old = oldPosition.mediaItem ?: return
+        if (oldPosition.mediaItemIndex != newPosition.mediaItemIndex) {
+            saveCheckpoint(old, oldPosition.positionMs, old.durationHint)      // switching videos: remember where this one was left
+        } else if (scrubOriginMs == null && SystemClock.elapsedRealtime() >= seekQuietUntil &&
+            (newPosition.positionMs <= 1_000L || newPosition.positionMs < oldPosition.positionMs - 30_000L)
+        ) {
+            val p = attached ?: return
+            saveCheckpoint(old, oldPosition.positionMs, durationNow(p, old))   // a restart or a big step back that didn't come from the seek bar (Previous, notification, audio mode)
+        }
     }
 
     override fun onCues(cueGroup: CueGroup) {
