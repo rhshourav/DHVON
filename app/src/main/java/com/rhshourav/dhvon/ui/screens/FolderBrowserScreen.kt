@@ -53,6 +53,7 @@ import com.rhshourav.dhvon.data.local.PlaylistSummary
 import com.rhshourav.dhvon.data.media.MediaRepository
 import com.rhshourav.dhvon.data.media.OpResult
 import com.rhshourav.dhvon.data.media.ThumbnailCache
+import com.rhshourav.dhvon.data.media.sortedByPreference
 import com.rhshourav.dhvon.data.settings.*
 import com.rhshourav.dhvon.data.user.UserDataRepository
 import com.rhshourav.dhvon.domain.MediaFile
@@ -127,6 +128,9 @@ class FolderViewModel @Inject constructor(
     init { if (!path.startsWith("@")) viewModelScope.launch { user.markFolderOpened(path) } }
 
     private fun sort(list: List<MediaFile>, s: AppSettings): List<MediaFile> {
+        // Name: smart episode / natural order (or plain A–Z when switched off in Settings). playFrom() turns this very list into the queue,
+        // so the order you see is the order it plays in: ep01 → ep02, not ep10.
+        if (s.sortBy == SortBy.NAME) return list.sortedByPreference(s.smartSortEnabled).let { if (s.sortAscending) it else it.reversed() }
         val cmp: Comparator<MediaFile> = when (s.sortBy) {
             SortBy.NAME -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
             SortBy.DATE -> compareBy<MediaFile> { it.dateModifiedSec }
