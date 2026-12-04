@@ -82,6 +82,8 @@ data class AppSettings(
     val autoShortPlaylistFilter: String = "ALL",   // "ALL" | "AUDIO" | "VIDEO"
     // ---- Folder blocklist ("Do Not Track"): folder paths as the library knows them, or tree URIs picked in Settings
     val blockedFolderPaths: Set<String> = emptySet(),
+    // ---- Smart episode & natural sort (ep01 … ep10 in true number order)
+    val smartSortEnabled: Boolean = true,
 )
 
 /** The equalizer has 14 ISO-spaced bands (31 Hz … 16 kHz). Anything persisted with another length is never indexed blindly. */
@@ -207,6 +209,7 @@ object Keys {
     val AUTO_SHORT_MAX_MIN = intPreferencesKey("auto_short_max_min")
     val AUTO_SHORT_FILTER = stringPreferencesKey("auto_short_filter")
     val BLOCKED_FOLDERS = stringSetPreferencesKey("blocked_folders")
+    val SMART_SORT_ENABLED = booleanPreferencesKey("smart_sort_enabled")
     fun lrcFor(uriHash: Int) = stringPreferencesKey("lrc_$uriHash")
 }
 
@@ -273,8 +276,13 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             autoShortPlaylistMaxMinutes = p[Keys.AUTO_SHORT_MAX_MIN] ?: d.autoShortPlaylistMaxMinutes,
             autoShortPlaylistFilter = p[Keys.AUTO_SHORT_FILTER] ?: d.autoShortPlaylistFilter,
             blockedFolderPaths = p[Keys.BLOCKED_FOLDERS] ?: d.blockedFolderPaths,
+            smartSortEnabled = p[Keys.SMART_SORT_ENABLED] ?: d.smartSortEnabled,
         )
     }
+
+    /** Smart episode & natural sort: on unless the user switches it off in Settings. */
+    val smartSortEnabled: Flow<Boolean> = store.data.map { it[Keys.SMART_SORT_ENABLED] ?: true }
+    suspend fun setSmartSortEnabled(enabled: Boolean) { store.edit { it[Keys.SMART_SORT_ENABLED] = enabled } }
 
     suspend fun <T> set(key: Preferences.Key<T>, value: T) { store.edit { it[key] = value } }
     suspend fun setEnum(key: Preferences.Key<String>, value: Enum<*>) { store.edit { it[key] = value.name } }
