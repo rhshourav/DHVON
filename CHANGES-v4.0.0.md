@@ -27,6 +27,12 @@ feature or bug fix gets a line in both, before building.
 - **Blocked folders (Do Not Track)** — "Block & Hide Folder" in a folder's ⋮ menu (Folders tab) hides it in one tap; Settings → Blocked folders
   lists them with Unblock and an Add folder picker (a scanned folder, or Android's folder picker). Blocked files are left out of library scans,
   folders, search, NEW badges and the Short Mix, and no watch history, resume point, checkpoint, last-played entry or saved queue is kept for them.
+- **Smart episode & natural sort (toggleable in Settings) for ep, EP, e.p, Episode, Session, and S01E02 naming variants** — file names compare in
+  true number order, so `ep01 … ep09, ep10, ep11, ep12` no longer sort `ep01, ep10, ep11, ep12, ep02`. `ep`, `EP`, `e.p`, `e.p.`, `episode`, `episod`,
+  `espsoid`, `eposide`, `session`, `season`, `S01E02`, `1x02`, `part`, `pt`, `chapter`, `ch` and `vol` are reduced to one form first, so different
+  spellings interleave by number. Extensions (`.mp3`, `.m4a`, `.3gp`) never take part, and numbers of any length or with leading zeros are compared
+  digit by digit (no parsing, no crash). Settings → Library → "Smart episode & natural sort" (on by default); off = plain A–Z. It orders the Name sort
+  in folders, and because the queue is built from the displayed list, playback follows the same order.
 
 ## Bug Fixes
 
@@ -85,3 +91,4 @@ New files:
 - `…/data/update/AppUpdateChecker.kt`
 - `…/data/update/ReleaseHistory.kt`
 - `…/data/media/ThumbnailCache.kt`
+- `…/data/media/SmartMediaComparator.kt`
