@@ -69,6 +69,7 @@ class SettingsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     fun blockFolder(path: String) { viewModelScope.launch { repo.addBlockedFolder(path) } }
     fun unblockFolder(path: String) { viewModelScope.launch { repo.removeBlockedFolder(path) } }
+    fun setSmartSort(on: Boolean) { viewModelScope.launch { repo.setSmartSortEnabled(on) } }
     fun setHomeSectionVisible(id: String, visible: Boolean) {
         val hidden = settings.value.hiddenHomeSections
         viewModelScope.launch { repo.set(Keys.HIDDEN_HOME, if (visible) hidden - id else hidden + id) }
@@ -180,6 +181,7 @@ fun SettingsScreen(onBack: () -> Unit, onPickFolder: () -> Unit, onAbout: () -> 
                 colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent, inactiveTrackColor = p.elevated))
 
             Section("Library")
+            SwitchRow("Smart episode & natural sort", "Sort ep01, EP 2, e.p.03, Episode, Session & S01E02 in true number order (1, 2, 10)", s.smartSortEnabled) { vm.setSmartSort(it) }
             if (s.safTrees.isEmpty()) Text("No extra folders added. Add a folder (or SD card) that Android hasn't indexed.", color = p.textSecondary, style = MaterialTheme.typography.bodySmall)
             s.safTrees.forEach { tree ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.card).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
