@@ -20,6 +20,7 @@ import com.rhshourav.dhvon.data.local.LONG_VIDEO_THRESHOLD_MS
 import com.rhshourav.dhvon.data.local.PlaybackStateEntity
 import com.rhshourav.dhvon.data.media.MediaRepository
 import com.rhshourav.dhvon.data.media.SupportedMediaFormats
+import com.rhshourav.dhvon.data.media.sortedByPreference
 import com.rhshourav.dhvon.data.settings.Keys
 import com.rhshourav.dhvon.data.settings.SettingsRepository
 import com.rhshourav.dhvon.data.user.UserDataRepository
@@ -405,7 +406,7 @@ class PlaybackController @Inject constructor(
         val lib = media.library.value
         val last = userData.recent.first().firstNotNullOfOrNull { e -> lib.find(e.uri) } ?: return ResumeResult.NONE
         val siblings = lib.all.filter { it.folderPath == last.folderPath && it.isVideo == last.isVideo }
-            .sortedBy { it.displayName.lowercase() }.ifEmpty { listOf(last) }
+            .sortedByPreference(settings.settings.first().smartSortEnabled).ifEmpty { listOf(last) }
         val idx = siblings.indexOfFirst { it.uri == last.uri }.coerceAtLeast(0)
         return if (last.isVideo) { playVideo(siblings, idx, last.folderPath, openInLastMode = true); ResumeResult.VIDEO }
         else { playAudio(siblings, idx, false, last.folderPath); ResumeResult.AUDIO }
