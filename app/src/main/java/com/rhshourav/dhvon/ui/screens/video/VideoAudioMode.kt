@@ -36,7 +36,9 @@ import com.rhshourav.dhvon.data.settings.AppSettings
 import com.rhshourav.dhvon.domain.MediaFile
 import com.rhshourav.dhvon.domain.formatDuration
 import com.rhshourav.dhvon.player.PlaybackUiState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rhshourav.dhvon.ui.components.DhvonSeekBar
+import com.rhshourav.dhvon.ui.components.LoudModeBottomControl
 import com.rhshourav.dhvon.ui.components.MediaThumb
 import com.rhshourav.dhvon.ui.components.ShuffleToggleButton
 import com.rhshourav.dhvon.ui.components.SilverIcon
@@ -155,6 +157,9 @@ private fun AudioControls(
     onOpenEq: () -> Unit,
 ) {
     val p = LocalDhvon.current
+    val speaker = vm.effects.speaker
+    val loudOn by speaker.userLoudModeEnabled.collectAsStateWithLifecycle()
+    val externalAudio by speaker.isExternalAudioConnected.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(ui.title, color = p.textPrimary, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
         Text("Playing the soundtrack · video paused", color = p.textSecondary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth())
@@ -192,6 +197,8 @@ private fun AudioControls(
                 vm.setSpeed(steps[(i + 1) % steps.size])
             }
         }
+        Spacer(Modifier.height(12.dp))
+        LoudModeBottomControl(isSpeakerMode = !externalAudio, isLoudModeEnabled = loudOn, onToggleLoudMode = speaker::setLoudModeEnabled)
     }
 }
 
