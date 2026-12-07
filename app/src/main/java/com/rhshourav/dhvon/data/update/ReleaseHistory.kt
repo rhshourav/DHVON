@@ -27,6 +27,10 @@ object ReleaseHistory {
                 "Auto Short Mix playlist (shorter than 10 minutes by default) pinned in Playlists with Play and Shuffle; the limit and the content type (all, audio, video) are set in Settings",
                 "Blocked folders (Do Not Track): hide a folder with one tap in Folders and manage the list in Settings; blocked files stay out of the library, NEW badges and the Short Mix and leave no history, resume point or checkpoint",
                 "Smart episode & natural sort (toggleable in Settings) for ep, EP, e.p, Episode, Session, and S01E02 naming variants",
+                "Loud Mode for the phone speaker: 150 Hz high-pass, 2.5 kHz dialogue boost and soft-clip overdrive for movies in noisy places, with a speaker-only button at the bottom of the audio and video players; it switches itself off whenever headphones, USB or Bluetooth audio are connected",
+                "Smarter Short Mix: only files of 35 seconds or more, and nothing from Camera, DCIM, screenshots, ringtones, WhatsApp, Telegram and other messaging apps, or hidden folders",
+                "Privacy & Data Policy card in Settings",
+                "First-launch responsibility disclaimer that has to be accepted before the app opens",
             ),
             bugFixes = listOf(
                 "Fixed the accent colour picker snapping back to red when you drag the Hue bar",
