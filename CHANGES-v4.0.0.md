@@ -33,6 +33,20 @@ feature or bug fix gets a line in both, before building.
   spellings interleave by number. Extensions (`.mp3`, `.m4a`, `.3gp`) never take part, and numbers of any length or with leading zeros are compared
   digit by digit (no parsing, no crash). Settings → Library → "Smart episode & natural sort" (on by default); off = plain A–Z. It orders the Name sort
   in folders, and because the queue is built from the displayed list, playback follows the same order.
+- **Loud Mode (phone speaker)** — an optional overdrive for watching on the built-in speaker in noise, trading clarity for volume: 150 Hz one-pole
+  high-pass (the speaker can't play it, and it frees headroom), +5.5 dB peaking boost at 2.5 kHz (Q 1.2) for dialogue, then `tanh` soft clipping
+  and a hard clamp to the 16-bit range. A "Loud" button sits at the bottom of Now Playing, the video player and its audio mode, with a small pill
+  "Loud Mode • Boosted volume at the expense of clarity" while it is on. It is shown only on the phone speaker: a wired headset, USB DAC / headset,
+  Bluetooth, LE Audio or hearing aid switches it off (nothing overdriven can reach earphones) and the button disappears; unplugging brings it back
+  if you left it on. Per session, like Lo-Fi. 16-bit PCM only; not applied on the VLC engine.
+- **Smarter Short Mix** — files shorter than 35 seconds, and anything under Camera, DCIM, Screenshots, ScreenRecorder / Screen Recordings,
+  Ringtones, Notifications, Alarms, UI, WhatsApp (and "WhatsApp Audio / Voice Notes / Video"), imo, Telegram, Messenger, Viber, Snapchat, TikTok,
+  `Android/data`, `Android/media` or any folder starting with `.`, are left out. Folders are matched by whole path segment, never by substring.
+  Folders and the library still list those files.
+- **Privacy & Data Policy card** in Settings: free, no ads or subscriptions; no collection, storage, tracking or transmission of personal data,
+  analytics, crash logs or playback history; everything on-device. It also names the one network request, the update check.
+- **First-launch disclaimer** — a blocking dialog ("User Responsibility Disclaimer") before the app opens: "I Understand & Agree" is remembered,
+  "Exit" closes the app. Existing installs see it once after updating.
 
 ## Bug Fixes
 
@@ -84,6 +98,10 @@ feature or bug fix gets a line in both, before building.
 - `…/ui/screens/PlaylistsScreen.kt`
 - `…/ui/screens/LibraryScreen.kt`
 - `…/ui/screens/video/VideoQuickSettings.kt`
+- `…/player/PlayerHolder.kt`
+- `…/player/AudioEffectsController.kt`
+- `…/ui/screens/MusicPlayerScreen.kt`
+- `…/ui/screens/video/VideoAudioMode.kt`
 
 New files:
 
@@ -92,3 +110,9 @@ New files:
 - `…/data/update/ReleaseHistory.kt`
 - `…/data/media/ThumbnailCache.kt`
 - `…/data/media/SmartMediaComparator.kt`
+- `…/data/media/PlaylistMediaFilter.kt`
+- `…/player/OverdriveLoudnessProcessor.kt`
+- `…/player/SpeakerOutputMonitor.kt`
+- `…/ui/components/LoudModeBottomControl.kt`
+- `…/ui/components/PrivacyNotesSection.kt`
+- `…/ui/components/FirstLaunchDisclaimerDialog.kt`
