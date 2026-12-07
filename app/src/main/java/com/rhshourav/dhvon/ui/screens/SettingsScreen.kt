@@ -41,6 +41,7 @@ import com.rhshourav.dhvon.data.settings.*
 import com.rhshourav.dhvon.data.user.UserDataRepository
 import com.rhshourav.dhvon.domain.MediaFolder
 import com.rhshourav.dhvon.ui.components.DhvonChip
+import com.rhshourav.dhvon.ui.components.PrivacyNotesSection
 import com.rhshourav.dhvon.ui.components.ConfirmDialog
 import com.rhshourav.dhvon.ui.theme.LocalDhvon
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -195,7 +196,7 @@ fun SettingsScreen(onBack: () -> Unit, onPickFolder: () -> Unit, onAbout: () -> 
 
             Section("Auto short playlist")
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.card).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SwitchRow("Short Mix", "Pins a playlist of short files at the top of Playlists", s.autoShortPlaylistEnabled) { vm.set(Keys.AUTO_SHORT_ENABLED, it) }
+                SwitchRow("Short Mix", "Pins a playlist of files from 35 seconds up to the limit below; camera, screen captures, messaging apps and system sounds are left out", s.autoShortPlaylistEnabled) { vm.set(Keys.AUTO_SHORT_ENABLED, it) }
                 if (s.autoShortPlaylistEnabled) {
                     Label("Shorter than")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,6 +224,8 @@ fun SettingsScreen(onBack: () -> Unit, onPickFolder: () -> Unit, onAbout: () -> 
                 }
             }
             OutlinedButton({ pickBlocked = true }) { Text("Add folder…", color = p.textPrimary) }
+
+            PrivacyNotesSection(Modifier.padding(top = 18.dp))
 
             Row(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(p.card).clickable(onClick = onAbout).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("About DHVON", color = p.textPrimary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
