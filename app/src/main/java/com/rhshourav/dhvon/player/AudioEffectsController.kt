@@ -139,6 +139,8 @@ class AudioEffectsController @Inject constructor(
     private val holder: PlayerHolder,
     /** Source / device / output-path diagnostics for the Equalizer's audio path card. */
     val usbDac: UsbDacManager,
+    /** Loud Mode: the user's switch and whether an external output is connected (which keeps the overdrive off). */
+    val speaker: SpeakerOutputMonitor,
     private val settings: SettingsRepository,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
@@ -220,6 +222,7 @@ class AudioEffectsController @Inject constructor(
     fun start() {
         if (started) return
         started = true
+        speaker.start()
         runCatching {
             val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             outputs.filter { isBluetoothSink(it) }.forEach { knownBluetooth.add(it.id) }
