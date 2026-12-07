@@ -84,6 +84,7 @@ import com.rhshourav.dhvon.data.settings.ProgressStyle
 import com.rhshourav.dhvon.domain.formatDuration
 import com.rhshourav.dhvon.player.buildTextureViewColorPaint
 import com.rhshourav.dhvon.ui.components.DhvonSeekBar
+import com.rhshourav.dhvon.ui.components.LoudModeBottomControl
 import com.rhshourav.dhvon.ui.components.ShuffleToggleButton
 import com.rhshourav.dhvon.ui.components.rememberSymmetricInsets
 import com.rhshourav.dhvon.ui.components.rememberPositionMs
@@ -199,6 +200,9 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
     val audioMode by vm.audioMode.collectAsStateWithLifecycle()
     val peaks by vm.peaks.collectAsStateWithLifecycle()
     val checkpoints by vm.checkpoints.collectAsStateWithLifecycle()
+    val speaker = vm.effects.speaker
+    val loudOn by speaker.userLoudModeEnabled.collectAsStateWithLifecycle()
+    val externalAudio by speaker.isExternalAudioConnected.collectAsStateWithLifecycle()
     // Leaving the screen (home button, another app): remember where a long video was left.
     val stopOwner = LocalLifecycleOwner.current
     DisposableEffect(stopOwner) {
@@ -624,6 +628,14 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                                 }
                             }
                             IconButton({ poke(); host.toggleOrientation() }, Modifier.size(40.dp)) { Icon(if (landscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Rotate", tint = Color.White, modifier = Modifier.size(24.dp)) }
+                        }
+                        // Loud Mode: phone speaker only, and not on the VLC engine (its own audio decoder doesn't pass through the overdrive)
+                        if (!fb.active) {
+                            LoudModeBottomControl(
+                                isSpeakerMode = !externalAudio, isLoudModeEnabled = loudOn,
+                                onToggleLoudMode = { poke(); speaker.setLoudModeEnabled(it) },
+                                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp),
+                            )
                         }
                     }
                 }
