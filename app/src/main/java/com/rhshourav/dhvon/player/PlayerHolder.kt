@@ -49,6 +49,8 @@ class DhvonRenderersFactory(
     context: Context,
     mode: DecoderMode,
     private val processor: DhvonAudioProcessor,
+    /** Loud Mode (phone-speaker overdrive). A pass-through until [SpeakerOutputMonitor] switches it on; it runs after [processor]. */
+    private val overdrive: OverdriveLoudnessProcessor,
 ) : DefaultRenderersFactory(context) {
     init {
         setExtensionRendererMode(
@@ -66,7 +68,7 @@ class DhvonRenderersFactory(
         // Must stay false: with float output on, DefaultAudioSink bypasses the AudioProcessorChain — and with it DhvonAudioProcessor.
         // The processor does its math in Float32 internally and hands the sink 16-bit PCM.
         .setEnableFloatOutput(false)
-        .setAudioProcessors(arrayOf<AudioProcessor>(processor))
+        .setAudioProcessors(arrayOf<AudioProcessor>(processor, overdrive))
         .build()
 
     private fun selectorFor(mode: DecoderMode) = MediaCodecSelector { mime, secure, tunneling ->
@@ -122,6 +124,8 @@ class PlayerHolder @Inject constructor(
     @ApplicationContext private val context: Context,
     /** Shared by every ExoPlayer this holder builds; also feeds the live Post-EQ in [AudioEffectsController]. */
     val audioProcessor: DhvonAudioProcessor,
+    /** Loud Mode's processor, shared by every player this holder builds like [audioProcessor]. */
+    private val overdriveProcessor: OverdriveLoudnessProcessor,
     private val usbDac: UsbDacManager,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
@@ -170,7 +174,7 @@ class PlayerHolder @Inject constructor(
             .setConstantBitrateSeekingEnabled(true)
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS)
             .setTsExtractorTimestampSearchBytes(1500 * TsExtractor.TS_PACKET_SIZE)
-        return ExoPlayer.Builder(context, DhvonRenderersFactory(context, mode, audioProcessor), DefaultMediaSourceFactory(context, extractors))
+        return ExoPlayer.Builder(context, DhvonRenderersFactory(context, mode, audioProcessor, overdriveProcessor), DefaultMediaSourceFactory(context, extractors))
             .setLooper(Looper.getMainLooper())
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
