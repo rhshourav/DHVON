@@ -84,7 +84,8 @@ import com.rhshourav.dhvon.data.settings.ProgressStyle
 import com.rhshourav.dhvon.domain.formatDuration
 import com.rhshourav.dhvon.player.buildTextureViewColorPaint
 import com.rhshourav.dhvon.ui.components.DhvonSeekBar
-import com.rhshourav.dhvon.ui.components.LoudModeBottomControl
+import com.rhshourav.dhvon.ui.components.LoudModeClarityPill
+import com.rhshourav.dhvon.ui.components.LoudModeCornerButton
 import com.rhshourav.dhvon.ui.components.ShuffleToggleButton
 import com.rhshourav.dhvon.ui.components.rememberSymmetricInsets
 import com.rhshourav.dhvon.ui.components.rememberPositionMs
@@ -240,7 +241,7 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
     var zoom by remember(brightnessEpoch) { mutableFloatStateOf(1f) }
     var pan by remember(brightnessEpoch) { mutableStateOf(Offset.Zero) }
     var brightness by remember(brightnessEpoch) { mutableFloatStateOf(host.currentBrightness()) }
-    var volume by remember { mutableFloatStateOf(vm.currentVolumePercent()) }
+    var volume by remember(brightnessEpoch) { mutableFloatStateOf(vm.currentVolumePercent()) }
     var hud by remember { mutableStateOf(HudKind.NONE) }
     var hudStamp by remember { mutableIntStateOf(0) }
     var scrubbing by remember { mutableStateOf(false) }
@@ -583,13 +584,19 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                         }
                         if (!landscape) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { topActions() }
                     }
+                    val speakerLoudAvailable = !fb.active && !externalAudio
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
-                            .padding(safeInsets).padding(horizontal = 12.dp).padding(top = 12.dp),
+                            .padding(safeInsets).padding(horizontal = 12.dp).padding(top = 12.dp, bottom = 6.dp),
                     ) {
                         if (durationMs > LONG_VIDEO_THRESHOLD_MS && checkpoints.isNotEmpty()) {
                             CheckpointChips(checkpoints, { jumpToCheckpoint(it.positionMs) }, Modifier.padding(bottom = 6.dp))
                         }
+                        // Floating clarity trade-off pill above the seek bar (only in built-in speaker mode when Loud Mode is ON)
+                        LoudModeClarityPill(
+                            visible = speakerLoudAvailable && loudOn,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
                         val dur = max(durationMs, 1L)
                         val shown = if (scrubbing) scrubTarget else position
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -614,8 +621,7 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                             )
                         }
                         val hasQueue = pb.queue.size > 1
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            IconButton({ locked = true; controlsVisible = false; lockHint = true }, Modifier.size(40.dp)) { Icon(Icons.Rounded.LockOpen, "Lock screen", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                        val transportControls: @Composable () -> Unit = {
                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 IconButton({ poke(); previous() }, Modifier.size(42.dp)) { Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(30.dp)) }
                                 IconButton({ poke(); seekBy(-10_000) }, Modifier.size(42.dp)) { Icon(Icons.Rounded.Replay10, "Back 10 seconds", tint = Color.White, modifier = Modifier.size(30.dp)) }
@@ -627,15 +633,43 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                                     Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White.copy(alpha = if (hasQueue) 1f else 0.35f), modifier = Modifier.size(30.dp))
                                 }
                             }
-                            IconButton({ poke(); host.toggleOrientation() }, Modifier.size(40.dp)) { Icon(if (landscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Rotate", tint = Color.White, modifier = Modifier.size(24.dp)) }
                         }
-                        // Loud Mode: phone speaker only, and not on the VLC engine (its own audio decoder doesn't pass through the overdrive)
-                        if (!fb.active) {
-                            LoudModeBottomControl(
-                                isSpeakerMode = !externalAudio, isLoudModeEnabled = loudOn,
-                                onToggleLoudMode = { poke(); speaker.setLoudModeEnabled(it) },
-                                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 4.dp),
-                            )
+                        if (landscape) {
+                            Box(Modifier.fillMaxWidth()) {
+                                Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    IconButton({ locked = true; controlsVisible = false; lockHint = true }, Modifier.size(40.dp)) {
+                                        Icon(Icons.Rounded.LockOpen, "Lock screen", tint = Color.White, modifier = Modifier.size(22.dp))
+                                    }
+                                    LoudModeCornerButton(
+                                        isSpeakerMode = speakerLoudAvailable,
+                                        isLoudModeEnabled = loudOn,
+                                        onToggleLoudMode = { poke(); speaker.setLoudModeEnabled(it) },
+                                        showLabel = true,
+                                    )
+                                }
+                                Box(Modifier.align(Alignment.Center)) { transportControls() }
+                                IconButton({ poke(); host.toggleOrientation() }, Modifier.align(Alignment.CenterEnd).size(40.dp)) {
+                                    Icon(Icons.Rounded.FullscreenExit, "Rotate", tint = Color.White, modifier = Modifier.size(24.dp))
+                                }
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    IconButton({ locked = true; controlsVisible = false; lockHint = true }, Modifier.size(40.dp)) {
+                                        Icon(Icons.Rounded.LockOpen, "Lock screen", tint = Color.White, modifier = Modifier.size(22.dp))
+                                    }
+                                    LoudModeCornerButton(
+                                        isSpeakerMode = speakerLoudAvailable,
+                                        isLoudModeEnabled = loudOn,
+                                        onToggleLoudMode = { poke(); speaker.setLoudModeEnabled(it) },
+                                        showLabel = false,
+                                    )
+                                }
+                                transportControls()
+                                IconButton({ poke(); host.toggleOrientation() }, Modifier.size(40.dp)) {
+                                    Icon(Icons.Rounded.Fullscreen, "Rotate", tint = Color.White, modifier = Modifier.size(24.dp))
+                                }
+                            }
                         }
                     }
                 }
