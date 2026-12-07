@@ -21,6 +21,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 
 private const val PCM16_TO_FLOAT = 1f / 32_768f
 /** Crossfeed low-pass corner: the head shadows mostly the highs, so only the low part of the opposite channel is fed across. */
@@ -163,7 +164,7 @@ class DhvonAudioProcessor @Inject constructor() : BaseAudioProcessor() {
         ringPos = 0
     }
 
-    override fun onFlush() {                       // seek → fresh zero-filled delay line, fresh filter memory
+    override fun onFlush(streamMetadata: StreamMetadata) {                       // seek → fresh zero-filled delay line, fresh filter memory
         resizePending = true
         cfDirty = true
         lowFilter.reset(); midFilter.reset(); highFilter.reset()
