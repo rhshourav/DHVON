@@ -10,7 +10,6 @@ import android.media.AudioManager
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.PresetReverb
-import android.media.audiofx.Virtualizer
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.media3.common.C
@@ -129,7 +128,7 @@ data class AudioDspState(
  * Chain (all on the session mixer, via [DynamicsProcessing], Android 9+):
  *   input gain (headroom) → **Pre-EQ** (sound signature / custom) → **3-band compressor** → **Post-EQ** (live spectral
  *   compensation from [DhvonAudioProcessor.metrics]) → **limiter**.
- * Plus **Spatial Surround** ([Virtualizer]), **Lo-Fi mode** (0.88× speed & pitch, medium-room [PresetReverb], tape
+ * Plus **Spatial Surround** ([android.media.audiofx.Virtualizer]), **Lo-Fi mode** (0.88× speed & pitch, medium-room [PresetReverb], tape
  * roll-off curve) and a [LoudnessEnhancer] for the 100–150 % video volume boost.
  * It never pushes a value it has already pushed, because the Post-EQ is updated every 400 ms.
  */
@@ -164,7 +163,8 @@ class AudioEffectsController @Inject constructor(
     val bluetoothConnectedEvent: SharedFlow<String> = _bluetoothConnectedEvent.asSharedFlow()
 
     private var dynamicsProcessing: DynamicsProcessing? = null
-    private var virtualizer: Virtualizer? = null
+    @Suppress("DEPRECATION")
+    private var virtualizer: android.media.audiofx.Virtualizer? = null
     private var presetReverb: PresetReverb? = null
     private var loudness: LoudnessEnhancer? = null
     private var currentSessionId = 0
@@ -287,11 +287,12 @@ class AudioEffectsController @Inject constructor(
         resetAppliedCache()
     }
 
+    @Suppress("DEPRECATION")
     private fun initEffects(sessionId: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             dynamicsProcessing = runCatching { buildDynamicsProcessing(sessionId) }.getOrNull()
         }
-        virtualizer = runCatching { Virtualizer(0, sessionId) }.getOrNull()
+        virtualizer = runCatching { android.media.audiofx.Virtualizer(0, sessionId) }.getOrNull()
         presetReverb = runCatching { PresetReverb(0, sessionId) }.getOrNull()
         loudness = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
         resetAppliedCache()
@@ -646,6 +647,7 @@ class AudioEffectsController @Inject constructor(
         0f, 0f,                            // pre / post gain — no make-up gain, headroom is already budgeted
     )
 
+    @Suppress("DEPRECATION")
     private fun applySpatial() {
         val v = virtualizer ?: return
         val s = _state.value
