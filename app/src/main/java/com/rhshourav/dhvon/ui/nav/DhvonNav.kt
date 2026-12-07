@@ -40,6 +40,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.rhshourav.dhvon.VideoPlayerActivity
 import com.rhshourav.dhvon.ui.RootViewModel
+import com.rhshourav.dhvon.ui.components.DisclaimerPreferences
+import com.rhshourav.dhvon.ui.components.FirstLaunchDisclaimerDialog
 import com.rhshourav.dhvon.ui.screens.*
 import com.rhshourav.dhvon.ui.theme.LocalDhvon
 
@@ -96,7 +98,9 @@ fun DhvonRoot(vm: RootViewModel) {
         }
     }
 
-    val access = granted || hasSaf
+    // The responsibility notice has to be accepted once before anything else of the app opens. Read synchronously, so a returning user never sees a flash.
+    var disclaimerAccepted by remember { mutableStateOf(DisclaimerPreferences.isAccepted(ctx)) }
+    val access = (granted || hasSaf) && disclaimerAccepted      // no scanning, no playback services until it is accepted
     LaunchedEffect(access) { if (access) vm.onMediaAccess() }
     LaunchedEffect(access, splashDone) {
         if (access && splashDone && Build.VERSION.SDK_INT >= 33 &&
@@ -106,6 +110,7 @@ fun DhvonRoot(vm: RootViewModel) {
 
     when {
         !splashDone -> SplashScreen { splashDone = true }
+        !disclaimerAccepted -> Box(Modifier.fillMaxSize().background(LocalDhvon.current.background)) { FirstLaunchDisclaimerDialog { disclaimerAccepted = true } }
         !access -> PermissionScreen(onGrant = { permLauncher.launch(mediaPermissions()) }, onPickFolder = { treeLauncher.launch(null) })
         else -> MainScaffold(vm, onPickFolder = { treeLauncher.launch(null) })
     }
