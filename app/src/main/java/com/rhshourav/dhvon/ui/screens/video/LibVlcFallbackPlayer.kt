@@ -123,7 +123,8 @@ private class VlcOpening {
 
 /**
  * Software video playback for files Android's MediaCodec can't decode (DivX / Xvid / MS-MPEG4 `.avi`, MPEG-2 `.ts` …).
- * Audio is decoded by VLC too, so DHVON's DSP chain does not apply while this engine is active.
+ * Audio is decoded by VLC too, so DHVON's DynamicsProcessing chain does not apply; speaker-only [loudMode] uses LibVLC's
+ * 10-band equalizer and software gain instead.
  *
  * Give it a `key(uri)` at the call site: one composable instance plays exactly one file.
  */
@@ -135,6 +136,7 @@ fun LibVlcFallbackPlayer(
     modifier: Modifier = Modifier,
     startPositionMs: Long = 0L,
     volumePercent: Int = 100,
+    loudMode: Boolean = false,
     scaleType: MediaPlayer.ScaleType = MediaPlayer.ScaleType.SURFACE_BEST_FIT,
     handle: LibVlcHandle? = null,
     onTimeChanged: (Long) -> Unit = {},
@@ -158,7 +160,7 @@ fun LibVlcFallbackPlayer(
     val session = opening.session ?: return
     opening.handedOver = true
     VlcSurface(
-        session, isPlaying, playbackSpeed, volumePercent, scaleType, handle, modifier,
+        session, isPlaying, playbackSpeed, volumePercent, loudMode, scaleType, handle, modifier,
         onTimeChanged, onLengthChanged, onEnded, onError, onVideoSize, onFirstFrame, onAudioFocusLost, preferEnglishAudio,
     )
 }
@@ -169,6 +171,7 @@ private fun VlcSurface(
     isPlaying: Boolean,
     speed: Float,
     volumePercent: Int,
+    loudMode: Boolean,
     scaleType: MediaPlayer.ScaleType,
     handle: LibVlcHandle?,
     modifier: Modifier,
@@ -189,8 +192,25 @@ private fun VlcSurface(
     val sizeCb by rememberUpdatedState(onVideoSize)
     val firstFrameCb by rememberUpdatedState(onFirstFrame)
     val speedNow by rememberUpdatedState(speed)
+    val loudNow by rememberUpdatedState(loudMode)
     val englishNow by rememberUpdatedState(preferEnglishAudio)
     val main = remember { Handler(Looper.getMainLooper()) }
+
+    // 10-band LibVLC EQ (60, 170, 310, 600, 1k, 3k, 6k, 12k, 14k, 16k Hz):
+    // trims sub-bass that makes phone speakers distort/duck and lifts 1–3 kHz vocal presence for Loud Mode.
+    val loudEqualizer = remember(session) {
+        runCatching {
+            MediaPlayer.Equalizer.create().apply {
+                setPreAmp(5.0f)
+                val bands = floatArrayOf(-10.0f, -5.0f, -1.0f, 1.5f, 4.0f, 5.5f, 2.5f, 1.0f, 0.0f, 0.0f)
+                for (i in bands.indices) setAmp(i, bands[i])
+            }
+        }.getOrNull()
+    }
+
+    fun syncLoudEqualizer(enabled: Boolean) {
+        runCatching { player.setEqualizer(if (enabled) loudEqualizer else null) }
+    }
 
     // English by default: VLC starts on the container's default track (often a dub) — pick the English one by its name instead.
     fun pickEnglishAudio() {
@@ -207,7 +227,7 @@ private fun VlcSurface(
         player.setEventListener { e ->
             // LibVLC may call from its own thread; everything that touches UI state hops to the main thread.
             when (e.type) {
-                MediaPlayer.Event.Playing -> main.post { player.setRate(speedNow); pickEnglishAudio() }
+                MediaPlayer.Event.Playing -> main.post { player.setRate(speedNow); pickEnglishAudio(); syncLoudEqualizer(loudNow) }
                 MediaPlayer.Event.ESAdded -> main.post { pickEnglishAudio() }
                 MediaPlayer.Event.TimeChanged -> { val t = e.timeChanged; main.post { timeCb(t) } }
                 MediaPlayer.Event.LengthChanged -> { val l = e.lengthChanged; main.post { lengthCb(l) } }
@@ -224,6 +244,7 @@ private fun VlcSurface(
         onDispose {
             handle?.player = null
             player.setEventListener(null)
+            runCatching { player.setEqualizer(null) }
             runCatching { player.detachViews() }
             session.release()
         }
@@ -233,6 +254,7 @@ private fun VlcSurface(
     LaunchedEffect(session, isPlaying) { if (isPlaying) player.play() else player.pause() }
     LaunchedEffect(session, speed) { player.setRate(speed) }
     LaunchedEffect(session, volumePercent) { player.setVolume(volumePercent.coerceIn(0, 200)) }
+    LaunchedEffect(session, loudMode) { syncLoudEqualizer(loudMode) }
     LaunchedEffect(session, scaleType) { player.setVideoScale(scaleType) }
 
     VlcAudioFocus(isPlaying, onAudioFocusLost)
