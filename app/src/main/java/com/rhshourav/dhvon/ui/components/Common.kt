@@ -43,6 +43,7 @@ import com.rhshourav.dhvon.ui.theme.LocalCompact
 import com.rhshourav.dhvon.ui.theme.LocalDhvon
 import kotlinx.coroutines.delay
 import java.io.File
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 
 val LocalArtworkLoader = staticCompositionLocalOf<ArtworkLoader?> { null }
 
@@ -313,7 +314,7 @@ fun MediaMenu(file: MediaFile, actions: MediaActions) {
                 DropdownMenuItem({ Text("Play next") }, { actions.playNext(file); open = false }, leadingIcon = { Icon(Icons.Rounded.SkipNext, null) })
                 DropdownMenuItem({ Text("Add to queue") }, { actions.addToQueue(file); open = false }, leadingIcon = { Icon(Icons.Rounded.Queue, null) })
             }
-            DropdownMenuItem({ Text("Add to playlist") }, { actions.addToPlaylist(file); open = false }, leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null) })
+            DropdownMenuItem({ Text("Add to playlist") }, { actions.addToPlaylist(file); open = false }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) })
             val fav = actions.isFavorite(file)
             DropdownMenuItem({ Text(if (fav) "Remove favorite" else "Favorite") }, { actions.toggleFavorite(file); open = false },
                 leadingIcon = { Icon(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null) })
