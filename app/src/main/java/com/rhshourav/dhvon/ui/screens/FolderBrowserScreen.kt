@@ -68,6 +68,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 
 sealed interface PendingOp {
     /** [folderPath] is set when a whole folder is being deleted, so the empty directory can be removed afterwards. */
@@ -276,7 +277,7 @@ fun FolderBrowserScreen(onBack: () -> Unit, onOpenNowPlaying: () -> Unit, vm: Fo
                 IconButton({ playlistTarget = selectedFiles }) { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to playlist", tint = p.textPrimary) }
                 IconButton({ shareFiles(ctx, selectedFiles) }) { Icon(Icons.Rounded.Share, "Share", tint = p.textPrimary) }
                 if (selected.size == 1) IconButton({ showRename = true }) { Icon(Icons.Rounded.DriveFileRenameOutline, "Rename", tint = p.textPrimary) }
-                IconButton({ showMove = true }) { Icon(Icons.Rounded.DriveFileMove, "Move", tint = p.textPrimary) }
+                IconButton({ showMove = true }) { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, "Move", tint = p.textPrimary) }
                 IconButton({ showDelete = true }) { Icon(Icons.Rounded.Delete, "Delete", tint = p.textPrimary) }
             } else if (searching) {
                 IconButton({ searching = false; vm.query.value = "" }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Close search", tint = p.textPrimary) }
