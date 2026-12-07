@@ -67,6 +67,7 @@ base {
 kotlin {
     compilerOptions {
         freeCompilerArgs.addAll(
+            "-Xannotation-default-target=param-property",
             "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
             "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi",
             "-opt-in=kotlinx.coroutines.ExperimentalCoroutinesApi",
