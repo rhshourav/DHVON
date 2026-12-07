@@ -3,7 +3,6 @@
 package com.rhshourav.dhvon.player
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -73,7 +72,7 @@ enum class SoundSignature(
 }
 
 data class AudioDspState(
-    /** An audio session is attached and at least one effect could be created. */
+    /** An audio session is attached and the audio engine is ready. */
     val available: Boolean = false,
     /** DynamicsProcessing (Pre-EQ · MBC · Post-EQ · Limiter) exists on this device — Android 9+ and the OEM allows it. */
     val dspSupported: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
@@ -88,10 +87,10 @@ data class AudioDspState(
     /** The analyzer is currently hearing music (drives the "adapting" indicator). */
     val signalActive: Boolean = false,
     val spatialEnabled: Boolean = false,
-    /** 0..1000, the Virtualizer's native range. */
+    /** 0..1000, mapped to 0..100 % strength in [DhvonAudioProcessor]'s signal-adaptive spatializer. */
     val spatialStrength: Int = 550,
-    val spatialSupported: Boolean = false,
-    val spatialStrengthAdjustable: Boolean = false,
+    val spatialSupported: Boolean = true,
+    val spatialStrengthAdjustable: Boolean = true,
     val lofiEnabled: Boolean = false,
     /** 100..150 — the video player's right-edge volume gesture (LoudnessEnhancer). */
     val volumeBoostPct: Int = 100,
@@ -125,11 +124,11 @@ data class AudioDspState(
 /**
  * DHVON's acoustic engine, attached to the shared player's audio session.
  *
- * Chain (all on the session mixer, via [DynamicsProcessing], Android 9+):
- *   input gain (headroom) → **Pre-EQ** (sound signature / custom) → **3-band compressor** → **Post-EQ** (live spectral
- *   compensation from [DhvonAudioProcessor.metrics]) → **limiter**.
- * Plus **Spatial Surround** ([android.media.audiofx.Virtualizer]), **Lo-Fi mode** (0.88× speed & pitch, medium-room [PresetReverb], tape
- * roll-off curve) and a [LoudnessEnhancer] for the 100–150 % video volume boost.
+ * Chain (via [DhvonAudioProcessor] in Float32 + [DynamicsProcessing] on Android 9+):
+ *   Signal-Adaptive Spatializer & Headphone Crossfeed (Float32) → input gain (headroom) → **Pre-EQ** (sound signature /
+ *   custom) → **3-band compressor** → **Post-EQ** (live spectral compensation from [DhvonAudioProcessor.metrics]) → **limiter**.
+ * Plus **Lo-Fi mode** (0.88× speed & pitch, medium-room [PresetReverb], tape roll-off curve) and a [LoudnessEnhancer]
+ * for the 100–150 % video volume boost.
  * It never pushes a value it has already pushed, because the Post-EQ is updated every 400 ms.
  */
 @Singleton
@@ -163,8 +162,6 @@ class AudioEffectsController @Inject constructor(
     val bluetoothConnectedEvent: SharedFlow<String> = _bluetoothConnectedEvent.asSharedFlow()
 
     private var dynamicsProcessing: DynamicsProcessing? = null
-    @Suppress("DEPRECATION")
-    private var virtualizer: android.media.audiofx.Virtualizer? = null
     private var presetReverb: PresetReverb? = null
     private var loudness: LoudnessEnhancer? = null
     private var currentSessionId = 0
@@ -249,6 +246,7 @@ class AudioEffectsController @Inject constructor(
         scope.launch {
             restoreSavedState()
             applyCrossfeed()
+            applySpatial()
             holder.playerFlow.collect { attachPlayer(it) }      // re-attaches whenever a decoder switch rebuilds the player
         }
     }
@@ -279,30 +277,26 @@ class AudioEffectsController @Inject constructor(
 
     fun releaseEffects() {
         runCatching { dynamicsProcessing?.release() }
-        runCatching { virtualizer?.release() }
         runCatching { presetReverb?.release() }
         runCatching { loudness?.release() }
-        dynamicsProcessing = null; virtualizer = null; presetReverb = null; loudness = null
+        dynamicsProcessing = null; presetReverb = null; loudness = null
         currentSessionId = 0
         resetAppliedCache()
     }
 
-    @Suppress("DEPRECATION")
     private fun initEffects(sessionId: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             dynamicsProcessing = runCatching { buildDynamicsProcessing(sessionId) }.getOrNull()
         }
-        virtualizer = runCatching { android.media.audiofx.Virtualizer(0, sessionId) }.getOrNull()
         presetReverb = runCatching { PresetReverb(0, sessionId) }.getOrNull()
         loudness = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
         resetAppliedCache()
-        val v = virtualizer
         _state.update {
             it.copy(
-                available = dynamicsProcessing != null || v != null || presetReverb != null,
+                available = true,
                 dspSupported = dynamicsProcessing != null,
-                spatialSupported = v != null,
-                spatialStrengthAdjustable = runCatching { v?.strengthSupported == true }.getOrDefault(false),
+                spatialSupported = true,
+                spatialStrengthAdjustable = true,
             )
         }
     }
@@ -647,14 +641,9 @@ class AudioEffectsController @Inject constructor(
         0f, 0f,                            // pre / post gain — no make-up gain, headroom is already budgeted
     )
 
-    @Suppress("DEPRECATION")
     private fun applySpatial() {
-        val v = virtualizer ?: return
         val s = _state.value
-        runCatching {
-            if (s.spatialEnabled && s.spatialStrengthAdjustable) v.setStrength(s.spatialStrength.coerceIn(0, 1000).toShort())
-            v.setEnabled(s.spatialEnabled)
-        }
+        holder.audioProcessor.setSpatialSurround(s.spatialEnabled, s.spatialStrength)
     }
 
     private fun applyReverb() {
