@@ -406,11 +406,17 @@ class MediaRepository @Inject constructor(
                 )
             }.sortedByDescending { it.lastModifiedSec }
 
-        /** The smart "Short Mix": everything shorter than [maxMinutes] (and at least a second), newest first. [filter] is "ALL", "AUDIO" or "VIDEO". */
+        /**
+         * The smart "Short Mix": files from 35 seconds up to [maxMinutes], newest first, leaving out camera / screen-capture, system-sound,
+         * messaging-app and hidden folders (see [PlaylistMediaFilter]) — voice notes, clips and ringtones don't belong in a playlist.
+         * The library itself still lists them. [filter] is "ALL", "AUDIO" or "VIDEO".
+         */
         fun shortMix(files: List<MediaFile>, maxMinutes: Int, filter: String): List<MediaFile> {
             val limit = maxMinutes * 60_000L
             return files.filter { f ->
-                f.durationMs in 1_000L until limit && when (filter) { "AUDIO" -> !f.isVideo; "VIDEO" -> f.isVideo; else -> true }
+                val kindOk = when (filter) { "AUDIO" -> !f.isVideo; "VIDEO" -> f.isVideo; else -> true }
+                kindOk && f.durationMs in PlaylistMediaFilter.MIN_PLAYLIST_DURATION_MS until limit &&
+                    PlaylistMediaFilter.isEligibleForAutoPlaylist(f.durationMs, null, f.folderPath)
             }.sortedByDescending { it.dateModifiedSec }
         }
 
