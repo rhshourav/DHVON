@@ -441,6 +441,9 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
 
         // 1 — video surface: ExoPlayer (TextureView so zoom/pan transforms are rock solid), or LibVLC for files MediaCodec can't decode
         if (fb.active) {
+            val vlcLoudMode = loudOn && !externalAudio
+            val baseVolPercent = if (volume > 100f) volume.roundToInt() else 100
+            val vlcVolumePercent = if (vlcLoudMode) maxOf(baseVolPercent, 130) else baseVolPercent
             key(fb.uri) {
                 LibVlcFallbackPlayer(
                     uri = fb.uri.toUri(),
@@ -448,7 +451,8 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                     playbackSpeed = ui.speed,
                     modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
                     startPositionMs = fb.startMs,
-                    volumePercent = if (volume > 100f) volume.roundToInt() else 100,
+                    volumePercent = vlcVolumePercent,
+                    loudMode = vlcLoudMode,
                     scaleType = aspect.toVlcScale(),
                     handle = vlc,
                     onTimeChanged = vm::onVlcTime,
@@ -584,7 +588,8 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                         }
                         if (!landscape) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { topActions() }
                     }
-                    val speakerLoudAvailable = !fb.active && !externalAudio
+                    // Built-in phone speaker only (hidden when headphones, TWS, Bluetooth, or USB DAC are connected)
+                    val speakerLoudAvailable = !externalAudio
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
                             .padding(safeInsets).padding(horizontal = 12.dp).padding(top = 12.dp, bottom = 6.dp),
