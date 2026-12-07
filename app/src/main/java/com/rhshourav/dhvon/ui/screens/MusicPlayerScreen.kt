@@ -135,6 +135,9 @@ fun NowPlayingScreen(onBack: () -> Unit, vm: MusicPlayerViewModel = hiltViewMode
     val favorite by vm.isFavorite.collectAsStateWithLifecycle()
     val position by rememberPositionMs(vm.playback)
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val speaker = vm.effects.speaker
+    val loudOn by speaker.userLoudModeEnabled.collectAsStateWithLifecycle()
+    val externalAudio by speaker.isExternalAudioConnected.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
 
@@ -195,6 +198,11 @@ fun NowPlayingScreen(onBack: () -> Unit, vm: MusicPlayerViewModel = hiltViewMode
                 }
             }
             Spacer(Modifier.weight(1f))
+            // Loud Mode: phone speaker only (and not while LibVLC, which the overdrive can't reach, is the one playing)
+            LoudModeBottomControl(
+                isSpeakerMode = !externalAudio && !st.vlcAudio, isLoudModeEnabled = loudOn,
+                onToggleLoudMode = speaker::setLoudModeEnabled, modifier = Modifier.padding(bottom = 12.dp),
+            )
             Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
                 ActionPill(Icons.Rounded.Lyrics, "Lyrics") { sheet = Sheet.LYRICS }
                 ActionPill(Icons.Rounded.Tune, "Equalizer") { sheet = Sheet.EQ }
