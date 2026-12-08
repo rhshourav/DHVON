@@ -9,6 +9,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -19,13 +20,19 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -53,8 +60,10 @@ import com.rhshourav.dhvon.domain.MediaFile
 import com.rhshourav.dhvon.domain.formatDuration
 import com.rhshourav.dhvon.player.AudioEffectsController
 import com.rhshourav.dhvon.player.PlaybackController
+import com.rhshourav.dhvon.player.PlaybackUiState
 import com.rhshourav.dhvon.player.PlayerHolder
 import com.rhshourav.dhvon.ui.components.*
+import com.rhshourav.dhvon.ui.theme.DhvonColors
 import com.rhshourav.dhvon.ui.theme.LocalDhvon
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -140,6 +149,11 @@ fun NowPlayingScreen(onBack: () -> Unit, vm: MusicPlayerViewModel = hiltViewMode
     val externalAudio by speaker.isExternalAudioConnected.collectAsStateWithLifecycle()
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
+    val wide = LocalDhvonWindowWidth.current != DhvonWindowWidth.COMPACT
+    var tab by rememberSaveable { mutableStateOf(NowTab.EQUALIZER) }      // right-card tab on tablets / desktops (change the default here)
+    var focusMode by remember { mutableStateOf(false) }                  // F: hide the right card, stage only
+    val keyFocus = remember { FocusRequester() }
+    LaunchedEffect(wide) { if (wide) runCatching { keyFocus.requestFocus() } }
 
     val ambient by animateColorAsState(ambientInt?.let { Color(it) } ?: p.accent.copy(alpha = 0.35f), tween(700), label = "ambient")
     val progress = if (st.durationMs > 0) (position.toFloat() / st.durationMs).coerceIn(0f, 1f) else 0f
@@ -147,7 +161,12 @@ fun NowPlayingScreen(onBack: () -> Unit, vm: MusicPlayerViewModel = hiltViewMode
 
     if (!st.hasMedia) { LaunchedEffect(Unit) { onBack() }; return }
 
-    Box(Modifier.fillMaxSize().background(p.background)) {
+    if (wide) NowPlayingWide(
+        vm = vm, st = st, peaks = peaks, ambient = ambient, favorite = favorite, progress = progress, shownMs = shownMs, position = position,
+        settings = settings, loudOn = loudOn, externalAudio = externalAudio, tab = tab, onTab = { tab = it },
+        focusMode = focusMode, onFocusMode = { focusMode = it }, onScrub = { scrubFraction = it }, onScrubDone = { scrubFraction = null },
+        onBack = onBack, keyFocus = keyFocus,
+    ) else Box(Modifier.fillMaxSize().background(p.background)) {
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(ambient.copy(alpha = 0.75f), p.background), endY = 1500f)))
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -224,6 +243,9 @@ fun NowPlayingScreen(onBack: () -> Unit, vm: MusicPlayerViewModel = hiltViewMode
 
 private enum class Sheet { QUEUE, LYRICS, EQ }
 
+/** Tabs of the right-hand card on tablets / desktops. */
+private enum class NowTab(val label: String) { QUEUE("Queue"), LYRICS("Lyrics"), EQUALIZER("Equalizer") }
+
 @Composable
 private fun ActionPill(icon: ImageVector, label: String, onClick: () -> Unit) {
     val p = LocalDhvon.current
@@ -234,14 +256,14 @@ private fun ActionPill(icon: ImageVector, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun QueueSheet(vm: MusicPlayerViewModel) {
+private fun QueueSheet(vm: MusicPlayerViewModel, modifier: Modifier = Modifier.fillMaxHeight(0.8f)) {
     val p = LocalDhvon.current
     val st by vm.playback.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val reorder = rememberReorderableLazyListState(listState) { from, to -> vm.playback.moveQueueItem(from.index, to.index) }
     LaunchedEffect(Unit) { if (st.currentIndex > 2) listState.scrollToItem(st.currentIndex - 1) }
 
-    Column(Modifier.fillMaxHeight(0.8f)) {
+    Column(modifier) {
         Text("Up next · ${st.queue.size} tracks", color = p.textPrimary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
             // Keys must stay unique even if the same file is queued twice.
@@ -270,7 +292,7 @@ private fun QueueSheet(vm: MusicPlayerViewModel) {
 }
 
 @Composable
-private fun LyricsSheet(vm: MusicPlayerViewModel, positionMs: Long) {
+private fun LyricsSheet(vm: MusicPlayerViewModel, positionMs: Long, modifier: Modifier = Modifier.fillMaxHeight(0.8f)) {
     val p = LocalDhvon.current
     val lines by vm.lyrics.collectAsStateWithLifecycle()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.attachLyrics(uri) }
@@ -278,7 +300,7 @@ private fun LyricsSheet(vm: MusicPlayerViewModel, positionMs: Long) {
     val listState = rememberLazyListState()
     LaunchedEffect(active) { if (lines.isNotEmpty()) listState.animateScrollToItem((active - 2).coerceAtLeast(0)) }
 
-    Column(Modifier.fillMaxHeight(0.8f).padding(horizontal = 24.dp)) {
+    Column(modifier.padding(horizontal = 24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Lyrics", color = p.textPrimary, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             TextButton({ picker.launch(arrayOf("*/*")) }) { Text(if (lines.isEmpty()) "Load .lrc" else "Change .lrc", color = p.accent) }
@@ -295,5 +317,156 @@ private fun LyricsSheet(vm: MusicPlayerViewModel, positionMs: Long) {
                 )
             }
         }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ tablet / desktop
+
+/**
+ * Split stage: artwork, title, scrubber and transport on the left; a card with Queue / Lyrics / Equalizer tabs on the right, over an
+ * album-tinted radial glow. Keyboard: Space/K play-pause, ←/→ seek 10 s, ↑/↓ volume ±5 %, M mute, F hide the card, Esc leave.
+ */
+@Composable
+private fun NowPlayingWide(
+    vm: MusicPlayerViewModel,
+    st: PlaybackUiState,
+    peaks: FloatArray?,
+    ambient: Color,
+    favorite: Boolean,
+    progress: Float,
+    shownMs: Long,
+    position: Long,
+    settings: AppSettings,
+    loudOn: Boolean,
+    externalAudio: Boolean,
+    tab: NowTab,
+    onTab: (NowTab) -> Unit,
+    focusMode: Boolean,
+    onFocusMode: (Boolean) -> Unit,
+    onScrub: (Float) -> Unit,
+    onScrubDone: () -> Unit,
+    onBack: () -> Unit,
+    keyFocus: FocusRequester,
+) {
+    val p = LocalDhvon.current
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val speaker = vm.effects.speaker
+    val keys = DhvonKeyActions(
+        togglePlayPause = vm.playback::togglePlayPause,
+        seekByMs = { vm.playback.seekBy(it) },
+        volumeStepPercent = { ctx.adjustMusicVolumePercent(it) },
+        toggleMute = { ctx.toggleMusicMute() },
+        toggleFullscreen = { onFocusMode(!focusMode) },
+        escape = { if (focusMode) onFocusMode(false) else onBack(); true },
+    )
+    Box(
+        Modifier.fillMaxSize().background(p.background)
+            .drawBehind {
+                drawRect(Brush.radialGradient(listOf(ambient.copy(alpha = 0.65f), p.background), center = Offset(size.width * 0.28f, size.height * 0.22f), radius = size.maxDimension * 0.85f))
+            }
+            .dhvonKeyboardShortcuts(keyFocus, keys),
+    ) {
+        Row(Modifier.fillMaxSize().systemBarsPadding().padding(24.dp), horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally)) {
+            // ---- left stage
+            Column(
+                if (focusMode) Modifier.weight(1f, fill = false).widthIn(max = 640.dp).fillMaxHeight() else Modifier.weight(0.46f).fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onBack) { SilverIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", Modifier.size(26.dp)) }
+                    Spacer(Modifier.weight(1f))
+                    ModePill(isVideo = st.isVideo, onShowVideo = { scope.launch { vm.playback.resumeLast() } })
+                }
+                val art = remember(st.uri) { MediaFile(0, st.uri, st.title, st.title, st.durationMs, 0, 0, "", false) }
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    val side = minOf(maxWidth * 0.78f, maxHeight)
+                    Crossfade(st.uri, label = "art") { _ ->
+                        MediaThumb(art, Modifier.size(side).shadow(24.dp, RoundedCornerShape(28.dp), ambientColor = ambient, spotColor = ambient), RoundedCornerShape(28.dp))
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(st.title, color = p.textPrimary, fontSize = 24.sp, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(st.subtitle.ifBlank { "Unknown artist" }, color = p.textSecondary, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(vm::toggleFavorite) {
+                        Icon(if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Favorite", tint = if (favorite) p.accentSecondary else p.textPrimary, modifier = Modifier.size(28.dp))
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                DhvonSeekBar(
+                    fraction = progress, style = settings.musicProgressStyle,
+                    peaks = peaks, levelProvider = vm::liveLevel,
+                    onScrub = onScrub,
+                    onSeekFinished = { f -> onScrubDone(); vm.playback.seekTo((f * st.durationMs).toLong()) },
+                    modifier = Modifier.fillMaxWidth().height(if (settings.musicProgressStyle == ProgressStyle.WAVE) 64.dp else 40.dp),
+                )
+                Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                    Text(formatDuration(shownMs), color = p.textSecondary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
+                    Text(formatDuration(st.durationMs), color = p.textSecondary, style = MaterialTheme.typography.labelMedium)
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    ShuffleToggleButton(st.shuffleEnabled, vm.playback::toggleShuffle)
+                    IconButton(vm.playback::previous, Modifier.size(52.dp)) { SilverIcon(Icons.Rounded.SkipPrevious, "Previous", Modifier.size(36.dp)) }
+                    Box(Modifier.size(64.dp).clip(CircleShape).background(DhvonColors.TextPrimary).clickable { vm.playback.togglePlayPause() }, contentAlignment = Alignment.Center) {
+                        Icon(if (st.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Play/Pause", tint = DhvonColors.BackgroundPrimary, modifier = Modifier.size(38.dp))
+                    }
+                    IconButton(vm.playback::next, Modifier.size(52.dp)) { SilverIcon(Icons.Rounded.SkipNext, "Next", Modifier.size(36.dp)) }
+                    IconButton(vm.playback::cycleRepeat) {
+                        Icon(if (st.repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repeat",
+                            tint = if (st.repeatMode == Player.REPEAT_MODE_OFF) p.textPrimary else p.accent, modifier = Modifier.size(26.dp))
+                    }
+                }
+                // Loud Mode: phone speaker only (never while LibVLC, which the overdrive can't reach, is the one playing)
+                LoudModeBottomControl(
+                    isSpeakerMode = !externalAudio && !st.vlcAudio, isLoudModeEnabled = loudOn,
+                    onToggleLoudMode = speaker::setLoudModeEnabled, modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+            // ---- right card
+            if (!focusMode) {
+                val shape = RoundedCornerShape(24.dp)
+                Column(Modifier.weight(0.54f).fillMaxHeight().clip(shape).background(p.card).border(1.dp, dhvonGlassBorderColor(), shape)) {
+                    Row(Modifier.padding(12.dp).fillMaxWidth().clip(CircleShape).background(p.elevated).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        NowTab.entries.forEach { t ->
+                            val on = t == tab
+                            Box(
+                                Modifier.weight(1f).clip(CircleShape).background(if (on) p.accent else Color.Transparent)
+                                    .dhvonPointerHover(CircleShape, hoverBorderColor = p.accent.copy(alpha = 0.6f)).clickable { onTab(t) }.padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) { Text(t.label, color = if (on) Color.White else p.textSecondary, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                        }
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        when (tab) {
+                            NowTab.QUEUE -> QueueSheet(vm, Modifier.fillMaxSize())
+                            NowTab.LYRICS -> LyricsSheet(vm, position, Modifier.fillMaxSize())
+                            NowTab.EQUALIZER -> EqualizerPanelContent(
+                                vm.effects, Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), embedded = true,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * "Audio mode" while a track plays. If the queue has moved on to a video, it becomes "Show video" and opens the video player
+ * (same hand-off as the round resume button). It is never a switch for an audio-only file — there is no video to show.
+ */
+@Composable
+private fun ModePill(isVideo: Boolean, onShowVideo: () -> Unit) {
+    val p = LocalDhvon.current
+    Row(
+        Modifier.clip(CircleShape).background(if (isVideo) p.elevated else p.accent.copy(alpha = 0.18f))
+            .then(if (isVideo) Modifier.clickable(onClick = onShowVideo) else Modifier).padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (isVideo) SilverIcon(Icons.Rounded.Videocam, null, Modifier.size(18.dp)) else Icon(Icons.Rounded.Headphones, null, tint = p.accent, modifier = Modifier.size(18.dp))
+        Text(if (isVideo) "Show video" else "Audio mode", color = if (isVideo) p.textPrimary else p.accent, style = MaterialTheme.typography.labelLarge)
     }
 }

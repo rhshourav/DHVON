@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -95,17 +97,22 @@ fun HomeScreen(
     val ui by vm.state.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(HomeFilter.ALL) }
     var menu by remember { mutableStateOf(false) }
+    val width = LocalDhvonWindowWidth.current
+    val wide = width != DhvonWindowWidth.COMPACT
+    val gridCols = if (width == DhvonWindowWidth.EXPANDED) 4 else 3          // Recently Played, Folders
+    val resumeCols = if (width == DhvonWindowWidth.EXPANDED) 3 else 2        // Continue Watching cards are wide rows, so fewer columns
+    val heroHeight = when (width) { DhvonWindowWidth.EXPANDED -> 280.dp; DhvonWindowWidth.MEDIUM -> 240.dp; else -> 190.dp }
 
     fun play(file: MediaFile, list: List<MediaFile>) {
         vm.playback.playFrom(file, list)
         if (!file.isVideo) onOpenNowPlaying()
     }
 
-    LazyColumn(Modifier.fillMaxSize().background(p.background), contentPadding = PaddingValues(bottom = 110.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    LazyColumn(Modifier.fillMaxSize().background(p.background), contentPadding = PaddingValues(bottom = if (wide) 32.dp else 110.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 DhvonWordmark(Modifier.weight(1f))
-                IconButton(onClick = { onNavigate(Routes.SEARCH) }) { SilverIcon(Icons.Rounded.Search, "Search", Modifier.size(26.dp)) }
+                if (width != DhvonWindowWidth.EXPANDED) IconButton(onClick = { onNavigate(Routes.SEARCH) }) { SilverIcon(Icons.Rounded.Search, "Search", Modifier.size(26.dp)) }
                 Box {
                     IconButton(onClick = { menu = true }) { SilverIcon(Icons.Rounded.MoreVert, "Menu", Modifier.size(26.dp)) }
                     DropdownMenu(menu, { menu = false }, containerColor = p.elevated) {
@@ -131,10 +138,12 @@ fun HomeScreen(
 
         when (filter) {
             HomeFilter.ALL -> {
-                if (ui.featured.isNotEmpty() && "hero" !in ui.hidden) item { HeroBanner(ui.featured) { play(it, ui.featured) } }
+                if (ui.featured.isNotEmpty() && "hero" !in ui.hidden) item { HeroBanner(ui.featured, heroHeight) { play(it, ui.featured) } }
                 if (ui.recent.isNotEmpty() && "recent" !in ui.hidden) {
                     item { SectionHeader("Recently Played", onSeeAll = { onOpenFolder(Routes.ALL_VIDEOS) }) }
-                    item {
+                    if (wide) itemsIndexed(ui.recent.chunked(gridCols), key = { i, _ -> "rg$i" }) { _, row ->
+                        GridRow(row, gridCols) { f, m -> HoverCell(m) { MediaCard(f, onClick = { play(f, ui.recent) }, modifier = Modifier.fillMaxWidth()) } }
+                    } else item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(ui.recent, key = { it.uri }) { f -> MediaCard(f, onClick = { play(f, ui.recent) }) }
                         }
@@ -143,7 +152,9 @@ fun HomeScreen(
                 // Dedicated Folders section (turn it off under Settings → Home layout)
                 if (ui.folders.isNotEmpty() && "folders" !in ui.hidden) {
                     item { SectionHeader("Folders", onSeeAll = { onSwitchTab(Routes.LIBRARY) }) }
-                    item {
+                    if (wide) itemsIndexed(ui.folders.take(12).chunked(gridCols), key = { i, _ -> "fg$i" }) { _, row ->
+                        GridRow(row, gridCols) { f, m -> HoverCell(m) { FolderCard(f, { onOpenFolder(f.path) }, Modifier.fillMaxWidth()) } }
+                    } else item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(ui.folders.take(12), key = { "fo" + it.path }) { f -> FolderCard(f, { onOpenFolder(f.path) }, Modifier.width(168.dp)) }
                         }
@@ -160,7 +171,9 @@ fun HomeScreen(
                 }
                 if (ui.resume.isNotEmpty() && "continue" !in ui.hidden) {
                     item { SectionHeader("Continue Watching") }
-                    items(ui.resume, key = { "r" + it.file.uri }) { r ->
+                    if (wide) itemsIndexed(ui.resume.chunked(resumeCols), key = { i, _ -> "cg$i" }) { _, row ->
+                        GridRow(row, resumeCols) { r, m -> HoverCell(m) { ResumeCard(r, Modifier.fillMaxWidth()) { play(r.file, ui.videos) } } }
+                    } else items(ui.resume, key = { "r" + it.file.uri }) { r ->
                         ResumeCard(r, Modifier.padding(horizontal = 20.dp)) { play(r.file, ui.videos) }
                     }
                 }
@@ -193,13 +206,13 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HeroBanner(files: List<MediaFile>, onPlay: (MediaFile) -> Unit) {
+private fun HeroBanner(files: List<MediaFile>, height: Dp, onPlay: (MediaFile) -> Unit) {
     val p = LocalDhvon.current
     val pager = rememberPagerState { files.size }
     Column {
         HorizontalPager(pager, contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 12.dp) { i ->
             val f = files[i]
-            Box(Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(20.dp)).clickable { onPlay(f) }) {
+            Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(20.dp)).clickable { onPlay(f) }) {
                 MediaThumb(f, Modifier.fillMaxSize(), RoundedCornerShape(20.dp))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)), startY = 120f)))
                 Column(Modifier.align(Alignment.BottomStart).padding(18.dp).fillMaxWidth(0.72f)) {
@@ -255,4 +268,20 @@ private fun ResumeCard(r: HomeViewModel.Resume, modifier: Modifier, onClick: () 
             Icon(Icons.Rounded.PlayArrow, "Resume", tint = p.textPrimary)
         }
     }
+}
+
+/** One row of a responsive grid: [columns] equal-width cells, the last row padded with empty cells so every card keeps the same width. */
+@Composable
+private fun <T> GridRow(row: List<T>, columns: Int, content: @Composable (T, Modifier) -> Unit) {
+    Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        row.forEach { content(it, Modifier.weight(1f)) }
+        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+    }
+}
+
+/** Mouse-over accent outline around a grid card (DeX / ChromeOS). The card inside still owns its click and ripple. */
+@Composable
+private fun HoverCell(modifier: Modifier, content: @Composable () -> Unit) {
+    val p = LocalDhvon.current
+    Box(modifier.dhvonPointerHover(RoundedCornerShape(16.dp), hoverBorderColor = p.accent.copy(alpha = 0.85f)).padding(4.dp)) { content() }
 }

@@ -40,8 +40,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.rhshourav.dhvon.VideoPlayerActivity
 import com.rhshourav.dhvon.ui.RootViewModel
+import com.rhshourav.dhvon.ui.components.DhvonWindowWidth
 import com.rhshourav.dhvon.ui.components.DisclaimerPreferences
 import com.rhshourav.dhvon.ui.components.FirstLaunchDisclaimerDialog
+import com.rhshourav.dhvon.ui.components.LocalDhvonWindowWidth
 import com.rhshourav.dhvon.ui.screens.*
 import com.rhshourav.dhvon.ui.theme.LocalDhvon
 
@@ -118,8 +120,26 @@ fun DhvonRoot(vm: RootViewModel) {
 
 private data class NavItem(val route: String, val label: String, val icon: ImageVector)
 
+/**
+ * Measures the window once and publishes it through [LocalDhvonWindowWidth]; every screen below reacts to resizes (rotation, split-screen,
+ * freeform DeX / ChromeOS windows) without being handed a parameter.
+ */
 @Composable
 private fun MainScaffold(vm: RootViewModel, onPickFolder: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val width = DhvonWindowWidth.fromWidth(maxWidth)
+        CompositionLocalProvider(LocalDhvonWindowWidth provides width) { AdaptiveShell(vm, onPickFolder, width) }
+    }
+}
+
+/**
+ * COMPACT  — exactly the original phone shell: bottom NavigationBar + floating round button.
+ * MEDIUM   — 76 dp navigation rail on the left (the emblem moves into its header).
+ * EXPANDED — 240 dp glass sidebar with search and a docked mini-player.
+ * The NavHost sits in the same place of the tree in every mode, so resizing across a breakpoint keeps the back stack and screen state.
+ */
+@Composable
+private fun AdaptiveShell(vm: RootViewModel, onPickFolder: () -> Unit, width: DhvonWindowWidth) {
     val ctx = LocalContext.current
     val p = LocalDhvon.current
     val nav = rememberNavController()
@@ -158,60 +178,85 @@ private fun MainScaffold(vm: RootViewModel, onPickFolder: () -> Unit) {
         }
     }
 
-    Scaffold(
-        containerColor = p.background,
-        contentWindowInsets = WindowInsets(0),
-        bottomBar = {
-            Column(Modifier.background(p.background)) {
-                if (topLevel) {
-                    NavigationBar(containerColor = p.background, tonalElevation = 0.dp) {
-                        items.forEach { item ->
-                            NavigationBarItem(
-                                selected = route == item.route, onClick = { goTop(item.route) },
-                                icon = { Icon(item.icon, item.label) }, label = { Text(item.label) },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = p.accent, selectedTextColor = p.accent, indicatorColor = Color.Transparent,
-                                    unselectedIconColor = p.textSecondary, unselectedTextColor = p.textSecondary,
-                                ),
-                            )
-                        }
-                    }
-                } else Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
-            }
-        },
-    ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
-        NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.fillMaxSize()) {
-            composable(Routes.HOME) {
-                HomeScreen(onNavigate = ::go, onOpenFolder = { go(Routes.folder(it)) }, onOpenNowPlaying = { openNowPlaying() }, onSwitchTab = ::goTop)
-            }
-            composable(Routes.LIBRARY) {
-                LibraryScreen(onOpenFolder = { go(Routes.folder(it)) }, onSearch = { go(Routes.SEARCH) }, onPickFolder = onPickFolder)
-            }
-            composable(Routes.PLAYLISTS) {
-                PlaylistsScreen(onOpenPlaylist = { go(Routes.playlist(it)) }, onOpenFolder = { go(Routes.folder(it)) }, onOpenNowPlaying = { openNowPlaying() })
-            }
-            composable(Routes.MORE) { MoreScreen(onNavigate = ::go, onSwitchTab = ::goTop) }
-            composable(Routes.FOLDER, arguments = listOf(navArgument("path") { type = NavType.StringType })) {
-                FolderBrowserScreen(onBack = { nav.popBackStack() }, onOpenNowPlaying = { openNowPlaying() })
-            }
-            composable(Routes.PLAYLIST, arguments = listOf(navArgument("id") { type = NavType.LongType })) {
-                PlaylistDetailScreen(onBack = { nav.popBackStack() }, onOpenNowPlaying = { openNowPlaying() })
-            }
-            composable(
-                Routes.NOW_PLAYING,
-                enterTransition = { slideInVertically { it } },
-                exitTransition = { slideOutVertically { it } },
-                popEnterTransition = { slideInVertically { it } },
-                popExitTransition = { slideOutVertically { it } },
-            ) { NowPlayingScreen(onBack = { nav.popBackStack() }) }
-            composable(Routes.EQUALIZER) { EqualizerScreen(onBack = { nav.popBackStack() }) }
-            composable(Routes.SETTINGS) { SettingsScreen(onBack = { nav.popBackStack() }, onPickFolder = onPickFolder, onAbout = { go(Routes.ABOUT) }) }
-            composable(Routes.ABOUT) { AboutScreen(onBack = { nav.popBackStack() }) }
-            composable(Routes.SEARCH) { SearchScreen(onBack = { nav.popBackStack() }, onOpenNowPlaying = { openNowPlaying() }) }
+    val compact = width == DhvonWindowWidth.COMPACT
+    // Now Playing is a full-screen stage on every size, so the rail / sidebar step aside for it (like the bottom bar does on phones).
+    val showSideNav = !compact && route != Routes.NOW_PLAYING
+    val sideNavigate: (String) -> Unit = { r -> if (r == Routes.SEARCH) go(r) else goTop(r) }
+    // Emblem / mini-player: music that is already loaded opens Now Playing; anything else goes through the same resume path as the phone FAB.
+    val openPlayer: () -> Unit = { if (playback.hasMedia && !playback.isVideo) openNowPlaying() else playLast() }
+
+    Row(
+        Modifier.fillMaxSize().background(p.background)
+            // DeX / ChromeOS title bars must never clip the top of the content.
+            .then(if (compact) Modifier else Modifier.windowInsetsPadding(WindowInsets.captionBar)),
+    ) {
+        if (showSideNav && width == DhvonWindowWidth.MEDIUM) {
+            DhvonNavRail(route, playback.isPlaying, sideNavigate, openPlayer)
         }
-        // Sticky round button on the main tabs (hidden on full-screen / detail screens so it never covers content).
-        if (topLevel) NavFab(playing = playback.isPlaying, onPlayLast = playLast, modifier = Modifier.fillMaxSize())
+        if (showSideNav && width == DhvonWindowWidth.EXPANDED) {
+            DhvonSidebar(
+                route, playback, sideNavigate, onSearch = { go(Routes.SEARCH) }, onOpenPlayer = openPlayer, onPlayLast = playLast,
+                onPrevious = vm.playback::previous, onNext = vm.playback::next, onTogglePlay = vm.playback::togglePlayPause,
+            )
+        }
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            Scaffold(
+                containerColor = p.background,
+                contentWindowInsets = WindowInsets(0),
+                bottomBar = {
+                    Column(Modifier.background(p.background)) {
+                        if (compact && topLevel) {
+                            NavigationBar(containerColor = p.background, tonalElevation = 0.dp) {
+                                items.forEach { item ->
+                                    NavigationBarItem(
+                                        selected = route == item.route, onClick = { goTop(item.route) },
+                                        icon = { Icon(item.icon, item.label) }, label = { Text(item.label) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = p.accent, selectedTextColor = p.accent, indicatorColor = Color.Transparent,
+                                            unselectedIconColor = p.textSecondary, unselectedTextColor = p.textSecondary,
+                                        ),
+                                    )
+                                }
+                            }
+                        } else Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                    }
+                },
+            ) { padding ->
+                Box(Modifier.padding(padding).fillMaxSize()) {
+                NavHost(nav, startDestination = Routes.HOME, modifier = Modifier.fillMaxSize()) {
+                    composable(Routes.HOME) {
+                        HomeScreen(onNavigate = ::go, onOpenFolder = { go(Routes.folder(it)) }, onOpenNowPlaying = { openNowPlaying() }, onSwitchTab = ::goTop)
+                    }
+                    composable(Routes.LIBRARY) {
+                        LibraryScreen(onOpenFolder = { go(Routes.folder(it)) }, onSearch = { go(Routes.SEARCH) }, onPickFolder = onPickFolder, onOpenNowPlaying = { openNowPlaying() })
+                    }
+                    composable(Routes.PLAYLISTS) {
+                        PlaylistsScreen(onOpenPlaylist = { go(Routes.playlist(it)) }, onOpenFolder = { go(Routes.folder(it)) }, onOpenNowPlaying = { openNowPlaying() })
+                    }
+                    composable(Routes.MORE) { MoreScreen(onNavigate = ::go, onSwitchTab = ::goTop) }
+                    composable(Routes.FOLDER, arguments = listOf(navArgument("path") { type = NavType.StringType })) {
+                        FolderBrowserScreen(onBack = { nav.popBackStack() }, onOpenNowPlaying = { openNowPlaying() })
+                    }
+                    composable(Routes.PLAYLIST, arguments = listOf(navArgument("id") { type = NavType.LongType })) {
+                        PlaylistDetailScreen(onBack = { nav.popBackStack() }, onOpenNowPlaying = { openNowPlaying() })
+                    }
+                    composable(
+                        Routes.NOW_PLAYING,
+                        enterTransition = { slideInVertically { it } },
+                        exitTransition = { slideOutVertically { it } },
+                        popEnterTransition = { slideInVertically { it } },
+                        popExitTransition = { slideOutVertically { it } },
+                    ) { NowPlayingScreen(onBack = { nav.popBackStack() }) }
+                    composable(Routes.EQUALIZER) { EqualizerScreen(onBack = { nav.popBackStack() }) }
+                    composable(Routes.SETTINGS) { SettingsScreen(onBack = { nav.popBackStack() }, onPickFolder = onPickFolder, onAbout = { go(Routes.ABOUT) }) }
+                    composable(Routes.ABOUT) { AboutScreen(onBack = { nav.popBackStack() }) }
+                    composable(Routes.SEARCH) { SearchScreen(onBack = { nav.popBackStack() }, onOpenNowPlaying = { openNowPlaying() }) }
+                }
+                // Sticky round button on the phone's main tabs (hidden on full-screen / detail screens so it never covers content).
+                // Tablets and desktops carry the same emblem in the rail / sidebar instead.
+                if (compact && topLevel) NavFab(playing = playback.isPlaying, onPlayLast = playLast, modifier = Modifier.fillMaxSize())
+                }
+            }
         }
     }
 }

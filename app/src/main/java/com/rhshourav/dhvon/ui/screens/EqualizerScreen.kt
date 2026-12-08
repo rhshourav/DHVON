@@ -65,6 +65,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -124,14 +125,31 @@ fun EqualizerScreen(onBack: () -> Unit, vm: EqualizerViewModel = hiltViewModel()
     }
 }
 
+/** Surface colour for the panel's inner cards; null = the theme's card colour. The embedded panel sits ON a card, so it lifts its own cards a step. */
+private val LocalEqCard = compositionLocalOf<Color?> { null }
+
+@Composable
+private fun eqCard(): Color = LocalEqCard.current ?: LocalDhvon.current.card
+
 /** DHVON sound panel — reused by the full screen and by the Now Playing sheet (which makes it scrollable). */
 @Composable
 fun EqualizerPanel(effects: AudioEffectsController, modifier: Modifier = Modifier) {
+    EqualizerPanelContent(effects, modifier, embedded = false)
+}
+
+/**
+ * The whole sound panel: audio path, auto-profiles, master switch, adaptive EQ, Lo-Fi / Spatial, sound signatures and the 14-band strip.
+ * [embedded] = true is for hosting it inside a card (the tablet / desktop Now Playing "Equalizer" tab): the inner cards use a lifted surface
+ * so they stay visible against the card behind them. The caller provides the scrolling.
+ */
+@Composable
+fun EqualizerPanelContent(effects: AudioEffectsController, modifier: Modifier = Modifier, embedded: Boolean = false) {
     val p = LocalDhvon.current
     val st by effects.state.collectAsStateWithLifecycle()
     var saveDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<UserSoundProfile?>(null) }
 
+    CompositionLocalProvider(LocalEqCard provides if (embedded) p.elevated.copy(alpha = 0.55f) else null) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         AudioPathCard(effects, st)
         if (st.autoDeviceProfileEnabled) AutoProfilesCard(effects, st)
@@ -153,7 +171,7 @@ fun EqualizerPanel(effects: AudioEffectsController, modifier: Modifier = Modifie
         if (!dsp) Notice("This device doesn't offer the dynamics engine (needs Android 9+). Spatial surround and Lo-Fi mode still work.")
 
         // ---- master
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.card).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(eqCard()).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Equalizer and dynamics", color = p.textPrimary, style = MaterialTheme.typography.titleMedium)
                 Text("Sound signature, adaptive EQ, compressor, limiter", color = p.textSecondary, style = MaterialTheme.typography.bodySmall)
@@ -221,6 +239,7 @@ fun EqualizerPanel(effects: AudioEffectsController, modifier: Modifier = Modifie
         }
         Spacer(Modifier.height(8.dp))
     }
+    }
 }
 
 // ------------------------------------------------------------------------------------------------ adaptive card
@@ -246,7 +265,7 @@ private fun AudioPathCard(effects: AudioEffectsController, st: AudioDspState) {
         st.bitPerfectUsbEnabled -> "Requested \u2014 waiting for Android to confirm. Until it does, the normal DSP path is in use."
         else -> "Sends untouched PCM to the DAC. EQ and DSP are bypassed while it is active."
     }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.card).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(eqCard()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 1 · device and what it advertises (+ Bluetooth Settings shortcut on a wireless route)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(p.elevated), contentAlignment = Alignment.Center) {
@@ -325,7 +344,7 @@ private fun profileLabel(id: String, st: AudioDspState): String =
 private fun AutoProfilesCard(effects: AudioEffectsController, st: AudioDspState) {
     val p = LocalDhvon.current
     val d by effects.usbDac.diagnostics.collectAsStateWithLifecycle()
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.card).padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(eqCard()).padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text("Profile per output", color = p.textPrimary, style = MaterialTheme.typography.titleSmall)
         Text("Pick what DHVON switches to when that output becomes active.", color = p.textSecondary, style = MaterialTheme.typography.bodySmall)
         RouteProfileRow("Bluetooth TWS", Icons.Rounded.Bluetooth, AudioRouteType.BLUETOOTH_TWS, d.routeType, st, effects)
@@ -431,7 +450,7 @@ private fun AdaptiveCard(st: AudioDspState, enabled: Boolean, onToggle: (Boolean
         live -> "Adapting live · up to ${"%.1f".format(peak)} dB"
         else -> "Listening — waiting for music"
     }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(p.card).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(eqCard()).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(p.elevated), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.AutoAwesome, null, tint = if (live) PostEqCyan else p.textSecondary, modifier = Modifier.size(22.dp))
         }
@@ -458,7 +477,8 @@ private fun PulsingDot() {
 @Composable
 private fun TogglePill(icon: ImageVector, title: String, subtitle: String, checked: Boolean, enabled: Boolean, modifier: Modifier, onToggle: () -> Unit) {
     val p = LocalDhvon.current
-    val bg by animateColorAsState(if (checked) p.accent else p.card, label = "pill_bg")
+    val card = eqCard()
+    val bg by animateColorAsState(if (checked) p.accent else card, label = "pill_bg")
     val fg = if (checked) Color.White else p.textPrimary
     Column(
         modifier.clip(RoundedCornerShape(18.dp)).background(bg).alpha(if (enabled) 1f else 0.45f)
@@ -476,7 +496,7 @@ private fun TogglePill(icon: ImageVector, title: String, subtitle: String, check
 @Composable
 private fun Notice(text: String) {
     val p = LocalDhvon.current
-    Text(text, color = p.textSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(12.dp))
+    Text(text, color = p.textSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(eqCard()).padding(12.dp))
 }
 
 @Composable

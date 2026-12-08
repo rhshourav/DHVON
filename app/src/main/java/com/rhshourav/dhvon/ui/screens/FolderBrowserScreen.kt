@@ -93,14 +93,17 @@ class FolderViewModel @Inject constructor(
     val playback: PlaybackController,
     val thumbnails: ThumbnailCache,
 ) : ViewModel() {
-    val path: String = Routes.decodePath(savedState.get<String>("path").orEmpty())
-    val title: String = when (path) {
-        Routes.ALL_VIDEOS -> "Videos"; Routes.ALL_MUSIC -> "Music"; Routes.FAVORITES -> "Favorites"; Routes.SHORT_MIX -> "Short Mix"
-        else -> path.removePrefix("saf:").substringAfterLast('/').ifBlank { path }
-    }
+    /**
+     * The folder (or "@videos" / "@music" / "@favorites" / "@shortmix" pseudo-folder) shown. Opened from the "folder/{path}" route it is fixed
+     * by the route argument; the tablet / desktop master-detail panes have no argument and call [setPath] when another folder is picked.
+     */
+    private val _path = MutableStateFlow(Routes.decodePath(savedState.get<String>("path").orEmpty()))
+    val pathFlow: StateFlow<String> = _path.asStateFlow()
+    val path: String get() = _path.value
+    val title: String get() = titleFor(_path.value)
 
     /** The file that was playing last in this folder — highlighted, scrolled to, and offered as "Continue". */
-    val lastPlayed: StateFlow<String?> = user.lastPlayedIn(path).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val lastPlayed: StateFlow<String?> = _path.flatMapLatest { user.lastPlayedIn(it) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val query = MutableStateFlow("")
     /** Selected URIs in the order they were tapped (that order is the "Play in order" queue). */
@@ -114,7 +117,7 @@ class FolderViewModel @Inject constructor(
         val favorites: Set<String> = emptySet(), val playlists: List<PlaylistSummary> = emptyList(),
     )
 
-    val state: StateFlow<UiState> = combine(media.library, query, settingsRepo.settings, user.favorites, user.playlists) { lib, q, s, favs, pls ->
+    val state: StateFlow<UiState> = _path.flatMapLatest { path -> combine(media.library, query, settingsRepo.settings, user.favorites, user.playlists) { lib, q, s, favs, pls ->
         val base = when (path) {
             Routes.ALL_VIDEOS -> lib.videos
             Routes.ALL_MUSIC -> lib.audios
@@ -124,9 +127,24 @@ class FolderViewModel @Inject constructor(
         }
         val filtered = if (q.isBlank()) base else base.filter { it.title.contains(q, true) || it.artist.contains(q, true) || it.displayName.contains(q, true) }
         UiState(sort(filtered, s), lib.loaded, s, favs, pls)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
+    } }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
 
-    init { if (!path.startsWith("@")) viewModelScope.launch { user.markFolderOpened(path) } }
+    init { val first = _path.value; if (first.isNotEmpty() && !first.startsWith("@")) viewModelScope.launch { user.markFolderOpened(first) } }
+
+    /** Master-detail: show another folder. Search text and the multi-selection belong to the old folder, so they are cleared. */
+    fun setPath(newPath: String) {
+        if (_path.value == newPath) return
+        _path.value = newPath
+        query.value = ""
+        _selected.value = emptyList()
+    }
+
+    companion object {
+        fun titleFor(path: String): String = when (path) {
+            Routes.ALL_VIDEOS -> "Videos"; Routes.ALL_MUSIC -> "Music"; Routes.FAVORITES -> "Favorites"; Routes.SHORT_MIX -> "Short Mix"
+            else -> path.removePrefix("saf:").substringAfterLast('/').ifBlank { path }
+        }
+    }
 
     private fun sort(list: List<MediaFile>, s: AppSettings): List<MediaFile> {
         // Name: smart episode / natural order (or plain A–Z when switched off in Settings). playFrom() turns this very list into the queue,
@@ -213,10 +231,32 @@ class FolderViewModel @Inject constructor(
     }
 }
 
+/** The full-screen route ("folder/{path}"): the phone's folder browser, and the tablet / desktop view of a folder opened from Home. */
 @Composable
 fun FolderBrowserScreen(onBack: () -> Unit, onOpenNowPlaying: () -> Unit, vm: FolderViewModel = hiltViewModel()) {
+    FolderDetailContent(folderPath = vm.path, showBackButton = true, onBack = onBack, onOpenNowPlaying = onOpenNowPlaying, vm = vm)
+}
+
+/**
+ * The folder browser's content, usable full-screen ([showBackButton] = true) or as the right-hand pane of a master-detail layout
+ * (false). [folderPath] may change while it stays composed; the ViewModel then switches folder.
+ */
+@Composable
+fun FolderDetailContent(
+    folderPath: String,
+    showBackButton: Boolean,
+    onBack: () -> Unit,
+    onOpenNowPlaying: () -> Unit,
+    modifier: Modifier = Modifier,
+    vm: FolderViewModel = hiltViewModel(),
+) {
     val p = LocalDhvon.current
     val ctx = LocalContext.current
+    val wide = LocalDhvonWindowWidth.current != DhvonWindowWidth.COMPACT
+    LaunchedEffect(folderPath) { vm.setPath(folderPath) }
+    val currentPath by vm.pathFlow.collectAsStateWithLifecycle()
+    val synced = currentPath == folderPath           // a frame or two after a switch the ViewModel still shows the previous folder
+    val folderTitle = FolderViewModel.titleFor(currentPath)
     val ui by vm.state.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val lastUri by vm.lastPlayed.collectAsStateWithLifecycle()
@@ -225,9 +265,9 @@ fun FolderBrowserScreen(onBack: () -> Unit, onOpenNowPlaying: () -> Unit, vm: Fo
     val selecting = selected.isNotEmpty()
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
-    var scrolledToLast by rememberSaveable { mutableStateOf(false) }
+    var scrolledToLast by rememberSaveable(folderPath) { mutableStateOf(false) }
 
-    var searching by rememberSaveable { mutableStateOf(false) }
+    var searching by rememberSaveable(folderPath) { mutableStateOf(false) }
     var sortMenu by remember { mutableStateOf(false) }
     var playlistTarget by remember { mutableStateOf<List<MediaFile>?>(null) }
     var showRename by remember { mutableStateOf(false) }
@@ -256,7 +296,7 @@ fun FolderBrowserScreen(onBack: () -> Unit, onOpenNowPlaying: () -> Unit, vm: Fo
     }
 
     // Jump to the file that was playing last in this folder (once, when the list first shows).
-    LaunchedEffect(lastUri, ui.items.isNotEmpty()) {
+    LaunchedEffect(folderPath, lastUri, ui.items.isNotEmpty()) {
         if (!scrolledToLast && lastUri != null && ui.items.isNotEmpty()) {
             val idx = ui.items.indexOfFirst { it.uri == lastUri }
             if (idx >= 0) { if (s.viewMode == ViewMode.GRID) gridState.scrollToItem(idx) else listState.scrollToItem(idx); scrolledToLast = true }
@@ -267,7 +307,7 @@ fun FolderBrowserScreen(onBack: () -> Unit, onOpenNowPlaying: () -> Unit, vm: Fo
     // Save a thumbnail for every video in the folder in the background, so rows and cards fill in without waiting for the scroll position.
     LaunchedEffect(ui.items) { vm.thumbnails.precache(ui.items) }
 
-    Column(Modifier.fillMaxSize().background(p.background)) {
+    Column(modifier.fillMaxSize().background(p.background)) {
         // ---- top bar
         Row(Modifier.fillMaxWidth().statusBarsPadding().height(60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (selecting) {
@@ -286,12 +326,12 @@ fun FolderBrowserScreen(onBack: () -> Unit, onOpenNowPlaying: () -> Unit, vm: Fo
                 BasicTextField(
                     query, { vm.query.value = it }, singleLine = true, modifier = Modifier.weight(1f).focusRequester(focus),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = p.textPrimary), cursorBrush = SolidColor(p.accent),
-                    decorationBox = { inner -> if (query.isEmpty()) Text("Search in ${vm.title}", color = p.textSecondary); inner() },
+                    decorationBox = { inner -> if (query.isEmpty()) Text("Search in $folderTitle", color = p.textSecondary); inner() },
                 )
                 if (query.isNotEmpty()) IconButton({ vm.query.value = "" }) { Icon(Icons.Rounded.Close, "Clear", tint = p.textSecondary) }
             } else {
-                IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = p.textPrimary) }
-                Text(vm.title, color = p.textPrimary, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (showBackButton) IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = p.textPrimary) } else Spacer(Modifier.width(16.dp))
+                Text(folderTitle, color = p.textPrimary, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 IconButton({ searching = true }) { SilverIcon(Icons.Rounded.Search, "Search", Modifier.size(24.dp)) }
                 IconButton({ vm.setViewMode(if (s.viewMode == ViewMode.GRID) ViewMode.LIST else ViewMode.GRID) }) {
                     SilverIcon(if (s.viewMode == ViewMode.GRID) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView, "View", Modifier.size(24.dp))
@@ -333,9 +373,10 @@ fun FolderBrowserScreen(onBack: () -> Unit, onOpenNowPlaying: () -> Unit, vm: Fo
         Box(Modifier.weight(1f).fillMaxWidth()) {
             CompositionLocalProvider(LocalThumbnailCache provides vm.thumbnails) {
             when {
+                !synced -> Unit
                 ui.loaded && ui.items.isEmpty() -> EmptyState(Icons.Rounded.FolderOff, if (query.isNotBlank()) "No matches" else "Nothing here yet", if (query.isNotBlank()) "Try a different search." else "This folder has no playable media.")
                 s.viewMode == ViewMode.GRID -> LazyVerticalGrid(
-                    GridCells.Adaptive(150.dp), state = gridState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
+                    GridCells.Adaptive(if (wide) 190.dp else 150.dp), state = gridState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     items(ui.items, key = { it.uri }) { f -> MediaGridCard(f, f.uri in orderOf, selecting, { open(f) }, { vm.toggleSelect(f.uri) }, lastPlayed = f.uri == lastUri, selectionOrder = orderOf[f.uri]) }
