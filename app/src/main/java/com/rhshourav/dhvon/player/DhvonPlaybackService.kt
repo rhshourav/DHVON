@@ -3,6 +3,7 @@
 package com.rhshourav.dhvon.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -70,22 +71,7 @@ class DhvonPlaybackService : MediaSessionService() {
      * activity): VideoPlayerActivity, flagged so it comes back exactly as it was instead of restarting the file or resetting its mode.
      */
     private fun updateNotificationTarget(isVideoSession: Boolean) {
-        val intent = if (isVideoSession) {
-            Intent(this, VideoPlayerActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                putExtra(VideoPlayerActivity.EXTRA_FROM_NOTIFICATION, true)
-            }
-        } else {
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING, true)
-            }
-        }
-        val pending = PendingIntent.getActivity(
-            this, if (isVideoSession) 1002 else 1001, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        session?.setSessionActivity(pending)
+        session?.setSessionActivity(buildPlayerPendingIntent(this, isVideoSession))
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -102,6 +88,39 @@ class DhvonPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 }
+
+/**
+ * The ONE place that knows how to open the player from outside the app: the media notification, the Quick Settings / lock-screen media
+ * card (both show whatever [MediaSession.setSessionActivity] holds) and any home-screen widget. Build widget PendingIntents with
+ * [buildPlayerPendingIntent] too, so every entry point behaves the same.
+ *
+ * Deliberately NOT a TaskStackBuilder: its root intent carries FLAG_ACTIVITY_CLEAR_TASK, which would finish a player that is already on
+ * screen and rebuild it, losing its audio / video mode and picture settings (the notification is meant to bring it back exactly as it was).
+ * Instead the player shares MainActivity's task (see the manifest), the intents bring the existing instance forward, and when the player
+ * turns out to be the bottom of a brand-new task, VideoPlayerActivity.leavePlayer() puts MainActivity underneath on the way out.
+ *
+ *  - video session (video mode *or* audio mode, same activity): VideoPlayerActivity, flagged so it comes back as it was.
+ *  - music session: MainActivity, which opens Now Playing (and, on a fresh instance, rebuilds the browse screens behind it).
+ */
+fun buildPlayerEntryIntent(context: Context, video: Boolean): Intent =
+    if (video) {
+        Intent(context, VideoPlayerActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            putExtra(VideoPlayerActivity.EXTRA_FROM_NOTIFICATION, true)
+        }
+    } else {
+        Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING, true)
+        }
+    }
+
+/** [buildPlayerEntryIntent] as an immutable PendingIntent; the two kinds use different request codes so they never overwrite each other. */
+fun buildPlayerPendingIntent(context: Context, video: Boolean): PendingIntent =
+    PendingIntent.getActivity(
+        context, if (video) 1002 else 1001, buildPlayerEntryIntent(context, video),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
 private const val MIN_SAVE_POSITION_MS = 2_000L
 
