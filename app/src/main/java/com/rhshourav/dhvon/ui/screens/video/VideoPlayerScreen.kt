@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -84,6 +85,7 @@ import com.rhshourav.dhvon.data.settings.ProgressStyle
 import com.rhshourav.dhvon.domain.formatDuration
 import com.rhshourav.dhvon.player.buildTextureViewColorPaint
 import com.rhshourav.dhvon.ui.components.DhvonSeekBar
+import com.rhshourav.dhvon.ui.components.LoudControlResumeSync
 import com.rhshourav.dhvon.ui.components.LoudModeClarityPill
 import com.rhshourav.dhvon.ui.components.LoudModeCornerButton
 import com.rhshourav.dhvon.ui.components.ShuffleToggleButton
@@ -117,6 +119,8 @@ private const val BRIGHTNESS_MIN = 0.01f
 /** Strongest "extra dim" overlay: 85 % black, so the screen never goes fully unreadable. */
 private const val MAX_EXTRA_DIM = 0.85f
 private val DimBlue = Color(0xFF3B82F6)
+/** Portrait bottom row, left group: Lock button (40 dp) + 2 dp gap + icon-only Loud button (36 dp). Reserved even while Loud is hidden. */
+private val LeftClusterWidth: Dp = 78.dp
 
 /** One handler per recomposition; the gesture detector always reads the latest through rememberUpdatedState. */
 /** Strips along each screen edge where touches are ignored, so Android's back / home / notification gestures never move the video. */
@@ -203,7 +207,10 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
     val checkpoints by vm.checkpoints.collectAsStateWithLifecycle()
     val speaker = vm.effects.speaker
     val loudOn by speaker.userLoudModeEnabled.collectAsStateWithLifecycle()
-    val externalAudio by speaker.isExternalAudioConnected.collectAsStateWithLifecycle()
+    // Loud is offered only on the phone speaker AND at full media volume. The monitor switches Loud off by itself the moment either stops
+    // holding (Volume Down, headphones / Bluetooth / USB connecting), so a hidden button never leaves it armed.
+    val loudEligible by speaker.isLoudControlEligible.collectAsStateWithLifecycle()
+    LoudControlResumeSync(speaker::refresh)
     // Leaving the screen (home button, another app): remember where a long video was left.
     val stopOwner = LocalLifecycleOwner.current
     DisposableEffect(stopOwner) {
@@ -441,7 +448,7 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
 
         // 1 — video surface: ExoPlayer (TextureView so zoom/pan transforms are rock solid), or LibVLC for files MediaCodec can't decode
         if (fb.active) {
-            val vlcLoudMode = loudOn && !externalAudio
+            val vlcLoudMode = loudOn && loudEligible
             val baseVolPercent = if (volume > 100f) volume.roundToInt() else 100
             val vlcVolumePercent = if (vlcLoudMode) maxOf(baseVolPercent, 130) else baseVolPercent
             key(fb.uri) {
@@ -588,8 +595,8 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                         }
                         if (!landscape) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { topActions() }
                     }
-                    // Built-in phone speaker only (hidden when headphones, TWS, Bluetooth, or USB DAC are connected)
-                    val speakerLoudAvailable = !externalAudio
+                    // Built-in phone speaker at full media volume only (hidden otherwise: volume below max, headphones, Bluetooth, USB DAC, HDMI, cast)
+                    val speakerLoudAvailable = loudEligible
                     Column(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))))
                             .padding(safeInsets).padding(horizontal = 12.dp).padding(top = 12.dp, bottom = 6.dp),
@@ -659,7 +666,9 @@ fun VideoPlayerScreen(vm: VideoPlayerViewModel, host: PlayerHost, inPip: Boolean
                             }
                         } else {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                // Fixed-width slot (Lock 40 + gap 2 + Loud 36): the Loud button fades and shrinks inside it, so hiding it never
+                                // nudges the transport controls that SpaceBetween places relative to this group.
+                                Row(Modifier.width(LeftClusterWidth), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     IconButton({ locked = true; controlsVisible = false; lockHint = true }, Modifier.size(40.dp)) {
                                         Icon(Icons.Rounded.LockOpen, "Lock screen", tint = Color.White, modifier = Modifier.size(22.dp))
                                     }

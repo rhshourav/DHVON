@@ -36,9 +36,19 @@ feature or bug fix gets a line in both, before building.
 - **Loud Mode (phone speaker)** — an optional overdrive for watching on the built-in speaker in noise, trading clarity for volume: 150 Hz one-pole
   high-pass (the speaker can't play it, and it frees headroom), +5.5 dB peaking boost at 2.5 kHz (Q 1.2) for dialogue, then `tanh` soft clipping
   and a hard clamp to the 16-bit range. A "Loud" button sits at the bottom of Now Playing, the video player and its audio mode, with a small pill
-  "Loud Mode • Boosted volume at the expense of clarity" while it is on. It is shown only on the phone speaker: a wired headset, USB DAC / headset,
-  Bluetooth, LE Audio or hearing aid switches it off (nothing overdriven can reach earphones) and the button disappears; unplugging brings it back
-  if you left it on. Per session, like Lo-Fi. 16-bit PCM only; not applied on the VLC engine.
+  "Loud Mode • Boosted volume at the expense of clarity" while it is on. It is shown only on the phone speaker at full media volume (see the next
+  entry): a wired headset, USB DAC / headset, Bluetooth, LE Audio, HDMI or hearing aid switches it off (nothing overdriven can reach earphones) and
+  the button disappears. Per session, like Lo-Fi. 16-bit PCM only; not applied on the VLC engine.
+- **Loud button only at full volume, on the phone speaker** — the Loud button (Now Playing on phones and on tablets / PC, and the video player
+  in portrait and landscape) is visible only while both hold at the same moment: media volume (`STREAM_MUSIC`) is at its maximum,
+  and audio goes to the built-in speaker alone — no wired headset / headphones / line out, USB DAC / headset / accessory (or active USB DAC session),
+  Bluetooth A2DP / SCO / LE Audio / hearing aid, HDMI, dock, and on Android 13+ Android's own media route must be the speaker (which also rules out
+  casting and mirroring). The video player's 100–150 % boost gesture keeps the system volume pinned at maximum, so it counts as full volume.
+  **Auto-off safety rule:** if Loud is on and the volume drops below maximum (Volume Down) or headphones, earbuds or a USB DAC connect, Loud is
+  switched off immediately, at the same moment its button hides — it can never stay armed behind a hidden button, and it does not come back on
+  its own when the conditions return (the button reappears off; tap it again). The button fades and expands / shrinks in and out, and hiding it
+  moves nothing next to it: the portrait video row keeps a fixed-width slot for Lock + Loud, the phone Now Playing layout lets its spacer absorb
+  the space, and the tablet / PC layout reserves the button's slot.
 - **Smarter Short Mix** — files shorter than 35 seconds, and anything under Camera, DCIM, Screenshots, ScreenRecorder / Screen Recordings,
   Ringtones, Notifications, Alarms, UI, WhatsApp (and "WhatsApp Audio / Voice Notes / Video"), imo, Telegram, Messenger, Viber, Snapchat, TikTok,
   `Android/data`, `Android/media` or any folder starting with `.`, are left out. Folders are matched by whole path segment, never by substring.
@@ -93,6 +103,14 @@ feature or bug fix gets a line in both, before building.
 - `PlaybackUiState` carries `sourcePlaylistId` / `sourceFolderPath`, the playlist or folder the current queue was started from. They are set by
   `playMixed` / `playOrdered` (`playlistId`, `folderContext`) and `playFrom` / `playAudio` / `playVideo` (`folderContext`), and are null for
   queues started from Home, Search, "Open with" or a restored session.
+- `SpeakerOutputMonitor` exposes `isLoudControlEligible` (speaker-only AND `getStreamVolume(STREAM_MUSIC) >= getStreamMaxVolume(STREAM_MUSIC)`) beside
+  `userLoudModeEnabled` and `isExternalAudioConnected`, and owns the auto-off rule; the screens only read it. Volume is followed through the
+  `android.media.VOLUME_CHANGED_ACTION` broadcast (registered in `start()`, removed in `stop()`, no permission), with a 500 ms watchdog that runs only
+  while Loud is on, because that broadcast is not part of the public SDK. Device changes re-check once more after 600 ms, when Android has settled
+  the route. `setLoudModeEnabled(true)` re-reads the state first and refuses unless eligible. It now also injects `UsbDacManager` and
+  `@ApplicationScope CoroutineScope` (both already Hilt-provided; `AppModule` is unchanged).
+- `LoudModeBottomControl` / `LoudModeCornerButton` animate their own visibility (fade + expand / shrink); `isSpeakerMode` keeps its name and now means
+  "eligible". `LoudModeBottomControl` gained `reserveSpace`, and `LoudControlResumeSync` re-reads route and volume whenever a screen resumes.
 - `ProvideAdaptiveLayout` and `SplitMasterDetail` drive responsive breakpoints and two-pane layouts from a single `LocalAdaptiveLayout`
   composition local, backed by `LayoutPreferences` (`SharedPreferences`) for zero-flash layout mode overrides.
 

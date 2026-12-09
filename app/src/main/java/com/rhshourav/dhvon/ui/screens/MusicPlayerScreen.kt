@@ -146,7 +146,11 @@ fun NowPlayingScreen(onBack: () -> Unit, vm: MusicPlayerViewModel = hiltViewMode
     val settings by vm.settings.collectAsStateWithLifecycle()
     val speaker = vm.effects.speaker
     val loudOn by speaker.userLoudModeEnabled.collectAsStateWithLifecycle()
-    val externalAudio by speaker.isExternalAudioConnected.collectAsStateWithLifecycle()
+    // Loud is offered only on the phone speaker AND at full media volume (and never while LibVLC, which the overdrive can't reach, is the one playing).
+    // The monitor switches Loud off by itself the moment either stops holding, so the button can never be hidden while Loud is still armed.
+    val loudEligible by speaker.isLoudControlEligible.collectAsStateWithLifecycle()
+    val loudAvailable = loudEligible && !st.vlcAudio
+    LoudControlResumeSync(speaker::refresh)
     var sheet by remember { mutableStateOf<Sheet?>(null) }
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
     val wide = LocalDhvonWindowWidth.current != DhvonWindowWidth.COMPACT
@@ -163,7 +167,7 @@ fun NowPlayingScreen(onBack: () -> Unit, vm: MusicPlayerViewModel = hiltViewMode
 
     if (wide) NowPlayingWide(
         vm = vm, st = st, peaks = peaks, ambient = ambient, favorite = favorite, progress = progress, shownMs = shownMs, position = position,
-        settings = settings, loudOn = loudOn, externalAudio = externalAudio, tab = tab, onTab = { tab = it },
+        settings = settings, loudOn = loudOn, loudAvailable = loudAvailable, tab = tab, onTab = { tab = it },
         focusMode = focusMode, onFocusMode = { focusMode = it }, onScrub = { scrubFraction = it }, onScrubDone = { scrubFraction = null },
         onBack = onBack, keyFocus = keyFocus,
     ) else Box(Modifier.fillMaxSize().background(p.background)) {
@@ -217,9 +221,10 @@ fun NowPlayingScreen(onBack: () -> Unit, vm: MusicPlayerViewModel = hiltViewMode
                 }
             }
             Spacer(Modifier.weight(1f))
-            // Loud Mode: phone speaker only (and not while LibVLC, which the overdrive can't reach, is the one playing)
+            // Loud Mode: phone speaker + full volume only. It fades and collapses into the weighted spacer above, so the transport row and the
+            // pills below (anchored to the bottom) never move when the volume keys switch it on and off.
             LoudModeBottomControl(
-                isSpeakerMode = !externalAudio && !st.vlcAudio, isLoudModeEnabled = loudOn,
+                isSpeakerMode = loudAvailable, isLoudModeEnabled = loudOn,
                 onToggleLoudMode = speaker::setLoudModeEnabled, modifier = Modifier.padding(bottom = 12.dp),
             )
             Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
@@ -338,7 +343,7 @@ private fun NowPlayingWide(
     position: Long,
     settings: AppSettings,
     loudOn: Boolean,
-    externalAudio: Boolean,
+    loudAvailable: Boolean,
     tab: NowTab,
     onTab: (NowTab) -> Unit,
     focusMode: Boolean,
@@ -419,10 +424,12 @@ private fun NowPlayingWide(
                             tint = if (st.repeatMode == Player.REPEAT_MODE_OFF) p.textPrimary else p.accent, modifier = Modifier.size(26.dp))
                     }
                 }
-                // Loud Mode: phone speaker only (never while LibVLC, which the overdrive can't reach, is the one playing)
+                // Loud Mode: phone speaker + full volume only (never while LibVLC is the one playing). The slot stays reserved while it is hidden:
+                // the artwork above takes whatever height is left, so without it the artwork and transport would jump with every volume key.
                 LoudModeBottomControl(
-                    isSpeakerMode = !externalAudio && !st.vlcAudio, isLoudModeEnabled = loudOn,
+                    isSpeakerMode = loudAvailable, isLoudModeEnabled = loudOn,
                     onToggleLoudMode = speaker::setLoudModeEnabled, modifier = Modifier.padding(top = 12.dp),
+                    reserveSpace = true,
                 )
             }
             // ---- right card
