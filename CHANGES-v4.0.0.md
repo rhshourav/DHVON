@@ -47,6 +47,10 @@ feature or bug fix gets a line in both, before building.
   analytics, crash logs or playback history; everything on-device. It also names the one network request, the update check.
 - **First-launch disclaimer** — a blocking dialog ("User Responsibility Disclaimer") before the app opens: "I Understand & Agree" is remembered,
   "Exit" closes the app. Existing installs see it once after updating.
+- **Adaptive Phone, Tablet & PC workspace layouts** — DHVON adapts to window width across three form factors: Phone (bottom navigation bar),
+  Tablet (left navigation rail and side-by-side split-pane browsing), and PC/desktop (224 dp navigation sidebar, split-pane browsing, a toggleable
+  320 dp live Equalizer inspector panel, and `Ctrl+F` / `Ctrl+E` / `Ctrl+,` / `Esc` keyboard shortcuts). Playlists open in a two-pane master-detail
+  view on Tablet and PC, and Settings → Appearance → **Interface layout** (`Auto`, `Phone`, `Tablet`, `PC`) lets you force any layout mode.
 
 ## Bug Fixes
 
@@ -68,6 +72,9 @@ feature or bug fix gets a line in both, before building.
   the main thread, "Open with" file lookups and LibVLC session creation run on `Dispatchers.IO`, and rapid re-opens cancel the earlier open.
   A video that is still idle or buffering with no picture after 4 seconds is handed to the VLC engine (or ends with a short notice) instead of
   hanging.
+- **Shuffling a mixed or video playlist opened the music Now Playing screen.** Tapping Shuffle inside a playlist unconditionally navigated to
+  `NowPlayingScreen` even when the shuffled queue started with a video. Playlist playback now checks `playback.surface` (`PlayerSurface.MUSIC`),
+  opening the video screen directly for videos and Now Playing only for audio.
 
 ## Performance & Build
 
@@ -86,6 +93,8 @@ feature or bug fix gets a line in both, before building.
 - `PlaybackUiState` carries `sourcePlaylistId` / `sourceFolderPath`, the playlist or folder the current queue was started from. They are set by
   `playMixed` / `playOrdered` (`playlistId`, `folderContext`) and `playFrom` / `playAudio` / `playVideo` (`folderContext`), and are null for
   queues started from Home, Search, "Open with" or a restored session.
+- `ProvideAdaptiveLayout` and `SplitMasterDetail` drive responsive breakpoints and two-pane layouts from a single `LocalAdaptiveLayout`
+  composition local, backed by `LayoutPreferences` (`SharedPreferences`) for zero-flash layout mode overrides.
 
 ## Files Modified
 
@@ -131,3 +140,6 @@ New files:
 - `…/ui/components/LoudModeBottomControl.kt`
 - `…/ui/components/PrivacyNotesSection.kt`
 - `…/ui/components/FirstLaunchDisclaimerDialog.kt`
+- `…/ui/components/SplitMasterDetail.kt`
+- `…/ui/layout/AdaptiveLayout.kt`
+- `…/ui/layout/LayoutPreferences.kt`
