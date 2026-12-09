@@ -56,6 +56,14 @@ feature or bug fix gets a line in both, before building.
   latest callbacks.
 - **Media notification tap landed on the library.** It now reopens the active player as you left it: the music Now Playing screen for music, or
   the video screen in whichever mode it was in (video or audio mode), without restarting the file.
+- **Back from the player left the app.** After opening DHVON from the media notification, the Quick Settings media card, the lock screen or a
+  widget, Back (or the ← arrow) dropped you on the launcher instead of in DHVON. Two causes: the video screen had a task of its own
+  (`taskAffinity=""`), so nothing of DHVON could ever sit beneath it, and Now Playing's Back only ever led to a bare Home. The video screen now
+  shares the app's task, and when it is the bottom of that task every way out of it (← arrow, audio-mode close, the error card's Close, the
+  Back gesture) first starts the main screen underneath it, so Back lands on Home → the playlist or folder the queue was started from. A freshly
+  started main screen opened from the notification builds that same stack behind Now Playing, and if Now Playing ever has nothing behind it,
+  Back rebuilds the stack instead of closing the app. "Open with" from a file manager still goes back to the file manager when DHVON was not
+  already running; when it was, Back lands in DHVON.
 - **Videos hung the app on open.** The video screen now opens immediately; the queue is prepared right behind it, the queue items are built off
   the main thread, "Open with" file lookups and LibVLC session creation run on `Dispatchers.IO`, and rapid re-opens cancel the earlier open.
   A video that is still idle or buffering with no picture after 4 seconds is handed to the VLC engine (or ends with a short notice) instead of
@@ -71,6 +79,13 @@ feature or bug fix gets a line in both, before building.
 - Room schema 3 → 4: new `video_checkpoints` table through an explicit, non-destructive migration.
 - "Continue watching" on Home lists only videos longer than 6 minutes (shorter ones always restart), matching smart resume.
 - The playback recorder no longer saves a position within the first 2 s of a video, so skipping to a video can't erase its resume point.
+- `VideoPlayerActivity` lost `taskAffinity=""` and gained `parentActivityName=".MainActivity"`; it stays `singleTask`, so the notification still
+  brings the existing player forward with its state intact. Recents now shows one DHVON card instead of two.
+- Every outside entry into the player (media notification, Quick Settings / lock-screen media card, widgets) builds its intent in one place:
+  `buildPlayerEntryIntent` / `buildPlayerPendingIntent` in `DhvonPlaybackService.kt`. Use them for any widget.
+- `PlaybackUiState` carries `sourcePlaylistId` / `sourceFolderPath`, the playlist or folder the current queue was started from. They are set by
+  `playMixed` / `playOrdered` (`playlistId`, `folderContext`) and `playFrom` / `playAudio` / `playVideo` (`folderContext`), and are null for
+  queues started from Home, Search, "Open with" or a restored session.
 
 ## Files Modified
 
