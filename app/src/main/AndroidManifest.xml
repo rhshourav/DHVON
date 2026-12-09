@@ -38,15 +38,19 @@
             </intent-filter>
         </activity>
 
-        <!-- Dedicated video activity: owns PiP, orientation and immersive mode. -->
+        <!-- Dedicated video activity: owns PiP, orientation and immersive mode.
+             It shares the app's task (default affinity) so MainActivity can sit beneath it and Back returns there.
+             It used to have taskAffinity="": that forced a task of its own, which a parent stack can never be built under,
+             so Back from a notification / Quick Settings / widget entry dropped the user on the launcher.
+             singleTask stays: one player instance, brought forward (state intact) by the media notification. -->
         <activity
             android:name=".VideoPlayerActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:parentActivityName=".MainActivity"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|layoutDirection"
-            android:taskAffinity=""
             android:excludeFromRecents="false">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
