@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
@@ -59,6 +60,15 @@ class VideoPlayerActivity : ComponentActivity(), PlayerHost {
     /** The lookup of an externally opened file ("Open with"); a newer open cancels the one still in flight. */
     private var openJob: Job? = null
 
+    /**
+     * System Back / Back gesture. Enabled ONLY while [needsParentRebuild] holds; otherwise it stays off and Android's own Back handling
+     * (with its predictive-back animation) is untouched. Compose's BackHandler for menus / the playlist panel / the lock is registered
+     * later, so it still takes precedence over this one.
+     */
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() { leavePlayer() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         super.onCreate(savedInstanceState)
@@ -70,6 +80,8 @@ class VideoPlayerActivity : ComponentActivity(), PlayerHost {
                     else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        onBackPressedDispatcher.addCallback(this, backCallback)
+        refreshBackCallback()
         handleIntent(intent)
         applyLaunchMode(intent)
         if (savedInstanceState == null) beginOpenIfRequested(intent)   // spinner before the first frame; not again after a process restore
@@ -96,6 +108,7 @@ class VideoPlayerActivity : ComponentActivity(), PlayerHost {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        refreshBackCallback()      // the new intent decides whether Back is an "Open with" exit or a return to the app (see needsParentRebuild)
         // The media notification only brings the player back: same file, same position, same mode (video or audio), same picture settings.
         if (intent.getBooleanExtra(EXTRA_FROM_NOTIFICATION, false)) return
         openJob?.cancel()      // a newer open replaces one that is still being looked up
@@ -219,7 +232,36 @@ class VideoPlayerActivity : ComponentActivity(), PlayerHost {
         }
     }
 
-    override fun finishPlayer() { finish() }
+    /** Every on-screen exit (top-bar arrow, audio-mode close, the error card's Close) arrives here via [PlayerHost]; system Back arrives via [backCallback]. */
+    override fun finishPlayer() { leavePlayer() }
+
+    // ---------------------------------------------------------------- leaving the player
+
+    /**
+     * True when nothing of DHVON sits beneath this activity, so a plain finish() would drop the user on the launcher or the previous app:
+     * the player was opened from the media notification, the Quick Settings media card, the lock screen or a widget after DHVON's own
+     * screens were gone (task swiped away while the playback service lived on, process recreated, ...).
+     * An "Open with" from a file manager is the exception — its Back is supposed to return to the file manager, so plain finish() stays.
+     * [getIntent] is replaced by every onNewIntent, so a notification tap that later brings an "Open with" player forward counts as app entry.
+     */
+    private fun needsParentRebuild(): Boolean = isTaskRoot && intent?.action != Intent.ACTION_VIEW
+
+    private fun refreshBackCallback() { backCallback.isEnabled = needsParentRebuild() }
+
+    /**
+     * Leaves the player. When [needsParentRebuild], MainActivity is first started as the new ROOT of the task (NEW_TASK | CLEAR_TASK also
+     * finishes this activity), flagged so its navigation stack becomes Home → the playlist / folder the queue came from. Playback keeps going.
+     */
+    private fun leavePlayer() {
+        if (needsParentRebuild()) {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    .putExtra(MainActivity.EXTRA_RESTORE_BROWSE, true)
+            )
+        }
+        finish()
+    }
 
     companion object {
         /** Set by the Resume / Open buttons: reopen in the mode (audio or video) you used last. */
