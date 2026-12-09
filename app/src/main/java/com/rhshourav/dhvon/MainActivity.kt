@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) handleNotificationIntent(intent)   // a restored instance must not replay an old notification tap
+        if (savedInstanceState == null) handleEntryIntent(intent, freshInstance = true)   // a restored instance must not replay an old notification tap
         setContent {
             val settings by vm.settings.collectAsStateWithLifecycle()
             val newUris by vm.newUris.collectAsStateWithLifecycle()
@@ -53,15 +53,28 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleNotificationIntent(intent)
+        handleEntryIntent(intent, freshInstance = false)
     }
 
-    /** The media notification of a music session asks for Now Playing; the nav shell picks the request up (see RootViewModel). */
-    private fun handleNotificationIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_OPEN_NOW_PLAYING, false) == true) vm.requestOpenNowPlaying()
+    /**
+     * Entry from outside: the media notification / Quick Settings media card / a widget (Now Playing), or the video player leaving as the
+     * root of its task (restore the browse screens). The nav shell picks the requests up (see RootViewModel).
+     *
+     * [freshInstance] = onCreate: the NavController holds only Home, so the screens the queue came from are rebuilt behind the requested
+     * one and Back lands in the playlist / folder instead of leaving the app. onNewIntent hits a live instance: the user's own stack stays.
+     */
+    private fun handleEntryIntent(intent: Intent?, freshInstance: Boolean) {
+        if (intent == null) return
+        if (freshInstance && (intent.getBooleanExtra(EXTRA_OPEN_NOW_PLAYING, false) || intent.getBooleanExtra(EXTRA_RESTORE_BROWSE, false))) {
+            vm.requestBrowseRebuild()
+        }
+        if (intent.getBooleanExtra(EXTRA_OPEN_NOW_PLAYING, false)) vm.requestOpenNowPlaying()
     }
 
     companion object {
         const val EXTRA_OPEN_NOW_PLAYING = "dhvon.open_now_playing"
+
+        /** Set by VideoPlayerActivity when it was the root of the task and is closing: bring back Home → the playlist / folder behind it. */
+        const val EXTRA_RESTORE_BROWSE = "dhvon.restore_browse"
     }
 }
