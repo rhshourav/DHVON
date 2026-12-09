@@ -69,6 +69,13 @@ data class PlaybackUiState(
     val speed: Float = 1f,
     /** LibVLC, not ExoPlayer, is producing the sound (ALAC fallback): EQ / crossfeed / delay do not apply. */
     val vlcAudio: Boolean = false,
+    /**
+     * Where the current queue was started from — a playlist, or a folder / pseudo-folder ("@videos", "@favorites", ...) — so that when the app is
+     * entered from outside (notification, Quick Settings, widget) the screens behind the player can be rebuilt. At most one is set; both are
+     * null for a queue started from Home / Search, an "Open with", or a restored session.
+     */
+    val sourcePlaylistId: Long? = null,
+    val sourceFolderPath: String? = null,
 )
 
 /** UI-facing facade over the shared player: queue building, resume, transport and a Compose-friendly state flow. */
@@ -94,6 +101,8 @@ class PlaybackController @Inject constructor(
     private var openJob: Job? = null
     /** The folder (or pseudo-folder) the current queue was started from — so auto-advance keeps its "last played" up to date. */
     private var queueContext: String? = null
+    /** The playlist the current queue was started from, if any (published as [PlaybackUiState.sourcePlaylistId]). */
+    private var queuePlaylistId: Long? = null
     private var restored = false
 
     private val listener = object : Player.Listener {
@@ -439,6 +448,8 @@ class PlaybackController @Inject constructor(
             currentIndex = p.currentMediaItemIndex,
             speed = p.playbackParameters.speed,
             vlcAudio = vlc != null,
+            sourcePlaylistId = queuePlaylistId,
+            sourceFolderPath = queueContext,
         )
     }
 
@@ -489,7 +500,7 @@ class PlaybackController @Inject constructor(
     }
 
     /** Mixed audio/video queues (playlists). Opens the video screen only when the starting item is a video. */
-    fun playMixed(files: List<MediaFile>, index: Int, shuffle: Boolean = false) {
+    fun playMixed(files: List<MediaFile>, index: Int, shuffle: Boolean = false, playlistId: Long? = null, folderContext: String? = null) {
         if (files.isEmpty()) return
         val start = if (shuffle) Random.nextInt(files.size) else index.coerceIn(files.indices)
         val first = files[start]
@@ -498,7 +509,7 @@ class PlaybackController @Inject constructor(
         openJob?.cancel()
         openJob = scope.launch {
             val resume = if (first.isVideo) smartResumeMs(first.uri, first.durationMs) else null
-            setQueue(files, start, resume ?: C.TIME_UNSET, shuffle)
+            setQueue(files, start, resume ?: C.TIME_UNSET, shuffle, folderContext, playlistId)
         }
     }
 
@@ -506,7 +517,8 @@ class PlaybackController @Inject constructor(
      * Temporary queue from a multi-selection: plays [files] exactly in the order given (shuffle off), audio, video or mixed.
      * Nothing is written to any playlist. [playFrom] is not used because it keeps only items of the first file's type.
      */
-    fun playOrdered(files: List<MediaFile>) = playMixed(files, 0, shuffle = false)
+    fun playOrdered(files: List<MediaFile>, playlistId: Long? = null, folderContext: String? = null) =
+        playMixed(files, 0, shuffle = false, playlistId = playlistId, folderContext = folderContext)
 
     /** ACTION_VIEW / "Open with DHVON". Audio files opened this way are queued as audio (the video screen shows its audio mode). */
     fun playExternal(uri: String, title: String, isVideo: Boolean = true) {
@@ -547,8 +559,9 @@ class PlaybackController @Inject constructor(
     private suspend fun resumePosition(uri: String): Long? =
         userData.positionFor(uri)?.takeIf { it.positionMs > 5_000 && (it.durationMs <= 0 || it.positionMs < it.durationMs * 0.95) }?.positionMs
 
-    private suspend fun setQueue(files: List<MediaFile>, index: Int, startMs: Long, shuffle: Boolean, folderContext: String? = null) {
+    private suspend fun setQueue(files: List<MediaFile>, index: Int, startMs: Long, shuffle: Boolean, folderContext: String? = null, playlistId: Long? = null) {
         queueContext = folderContext
+        queuePlaylistId = playlistId
         persistCurrent()
         releaseVlc()                               // a new queue ends any LibVLC audio session
         val prefs = settings.settings.first()
@@ -639,7 +652,7 @@ class PlaybackController @Inject constructor(
     }
     fun setRepeat(mode: Int) { holder.player.repeatMode = mode }
     fun setSpeed(speed: Float) { val s = speed.coerceIn(0.25f, 4f); holder.player.setPlaybackSpeed(s); vlcAudio?.setRate(s) }
-    fun stopAndClear() { persistCurrent(); releaseVlc(); holder.player.stop(); holder.player.clearMediaItems() }
+    fun stopAndClear() { persistCurrent(); releaseVlc(); queueContext = null; queuePlaylistId = null; holder.player.stop(); holder.player.clearMediaItems() }
 
     // ------------------------------------------------------------------ queue editing
 
