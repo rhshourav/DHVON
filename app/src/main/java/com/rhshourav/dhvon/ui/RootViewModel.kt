@@ -54,6 +54,13 @@ class RootViewModel @Inject constructor(
     fun requestOpenNowPlaying() { _openNowPlaying.value = true }
     fun consumeOpenNowPlaying() { _openNowPlaying.value = false }
 
+    // ---- a brand-new MainActivity entered from outside (notification, Quick Settings card, the player closing as the task root): its NavController
+    //      holds only Home, so the shell rebuilds Home → [playlist / folder the queue came from] once. Same flag-not-event reasoning as above.
+    private val _rebuildBrowse = MutableStateFlow(false)
+    val rebuildBrowse: StateFlow<Boolean> = _rebuildBrowse.asStateFlow()
+    fun requestBrowseRebuild() { _rebuildBrowse.value = true }
+    fun consumeBrowseRebuild() { _rebuildBrowse.value = false }
+
     // One quiet GitHub check per launch; the About screen shows the result.
     init { viewModelScope.launch { updateChecker.checkForUpdates() } }
 }
