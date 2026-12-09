@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import kotlinx.coroutines.launch
 import com.rhshourav.dhvon.player.ResumeResult
 import android.util.Base64
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.slideInVertically
@@ -160,8 +161,34 @@ private fun AdaptiveShell(vm: RootViewModel, onPickFolder: () -> Unit, width: Dh
         popUpTo(Routes.HOME) { saveState = true }; launchSingleTop = true; restoreState = true
     }
     val openNowPlaying = { go(Routes.NOW_PLAYING) }
+
+    // The browse screen the current queue was started from (playlist or folder / pseudo-folder), if the controller knows one.
+    val sourceRoute: String? = playback.sourcePlaylistId?.let { Routes.playlist(it) }
+        ?: playback.sourceFolderPath?.takeIf { it.isNotBlank() }?.let { Routes.folder(it) }
+    // A bare stack: nothing but Home in the NavController (cold start from a notification, process recreated while the playback service lived on).
+    // previousBackStackEntry skips the graph entry, so this is exactly "no real screen behind the current one".
+    fun bareHomeStack() = nav.currentDestination?.route == Routes.HOME && nav.previousBackStackEntry == null
+
+    /**
+     * Closes Now Playing. Normally that is a pop; when nothing is behind it (popBackStack() on the last screen does NOT return false — it
+     * leaves an empty NavHost, and the activity would never finish by itself) the stack is rebuilt as Home → source playlist / folder instead.
+     */
+    fun leaveNowPlaying() {
+        if (nav.previousBackStackEntry != null) { nav.popBackStack(); return }
+        nav.navigate(Routes.HOME) { popUpTo(Routes.NOW_PLAYING) { inclusive = true } }
+        sourceRoute?.let { go(it) }
+    }
+    // The NavHost handles system Back only while two or more screens are stacked; with Now Playing alone, Back would finish the activity and leave the app.
+    BackHandler(enabled = route == Routes.NOW_PLAYING && nav.previousBackStackEntry == null) { leaveNowPlaying() }
+
     val openNowPlayingRequested by vm.openNowPlaying.collectAsStateWithLifecycle()
-    LaunchedEffect(openNowPlayingRequested) {
+    val rebuildBrowseRequested by vm.rebuildBrowse.collectAsStateWithLifecycle()
+    LaunchedEffect(openNowPlayingRequested, rebuildBrowseRequested) {
+        // Order matters and both run in one pass: Home (base) → playlist / folder the queue came from → Now Playing on top.
+        if (rebuildBrowseRequested) {
+            if (bareHomeStack()) sourceRoute?.let { go(it) }
+            vm.consumeBrowseRebuild()
+        }
         if (openNowPlayingRequested) {
             if (nav.currentDestination?.route != Routes.NOW_PLAYING) go(Routes.NOW_PLAYING)
             vm.consumeOpenNowPlaying()
@@ -246,7 +273,7 @@ private fun AdaptiveShell(vm: RootViewModel, onPickFolder: () -> Unit, width: Dh
                         exitTransition = { slideOutVertically { it } },
                         popEnterTransition = { slideInVertically { it } },
                         popExitTransition = { slideOutVertically { it } },
-                    ) { NowPlayingScreen(onBack = { nav.popBackStack() }) }
+                    ) { NowPlayingScreen(onBack = { leaveNowPlaying() }) }
                     composable(Routes.EQUALIZER) { EqualizerScreen(onBack = { nav.popBackStack() }) }
                     composable(Routes.SETTINGS) { SettingsScreen(onBack = { nav.popBackStack() }, onPickFolder = onPickFolder, onAbout = { go(Routes.ABOUT) }) }
                     composable(Routes.ABOUT) { AboutScreen(onBack = { nav.popBackStack() }) }
