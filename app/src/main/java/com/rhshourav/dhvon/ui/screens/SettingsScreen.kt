@@ -2,6 +2,7 @@
 // Created by rhshourav · https://github.com/rhshourav/DHVON · GPL-3.0-or-later
 package com.rhshourav.dhvon.ui.screens
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -30,6 +31,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.Preferences
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -43,6 +45,8 @@ import com.rhshourav.dhvon.domain.MediaFolder
 import com.rhshourav.dhvon.ui.components.DhvonChip
 import com.rhshourav.dhvon.ui.components.PrivacyNotesSection
 import com.rhshourav.dhvon.ui.components.ConfirmDialog
+import com.rhshourav.dhvon.ui.theme.AppIconManager
+import com.rhshourav.dhvon.ui.theme.AppIconVariant
 import com.rhshourav.dhvon.ui.theme.LocalDhvon
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -108,6 +112,8 @@ fun SettingsScreen(onBack: () -> Unit, onPickFolder: () -> Unit, onAbout: () -> 
                 onReset = { vm.set(Keys.ACCENT_CYAN, false); vm.set(Keys.ACCENT_ARGB, 0) },
             )
             Text("Material You theme uses your wallpaper colours instead.", color = p.textSecondary, style = MaterialTheme.typography.bodySmall)
+            SwitchRow("Match app icon to theme", "Tint DHVON's launcher icon with your accent colour", s.matchAppIcon) { vm.set(Keys.MATCH_APP_ICON, it) }
+            AppIconPreview(AppIconManager.variantFor(s))
             Label("Library layout")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DhvonChip("Grid", s.viewMode == ViewMode.GRID, { vm.setEnum(Keys.VIEW, ViewMode.GRID) })
@@ -263,6 +269,29 @@ private val AccentPresets = listOf(
     "Purple" to 0xFF5525E8.toInt(), "Cyan" to 0xFF22C8E8.toInt(), "Pink" to 0xFFE8257A.toInt(), "Green" to 0xFF22C55E.toInt(),
     "Orange" to 0xFFF97316.toInt(), "Red" to 0xFFEF4444.toInt(), "Blue" to 0xFF3B82F6.toInt(), "Gold" to 0xFFEAB308.toInt(),
 )
+
+/**
+ * The launcher icon the current look maps to, drawn as a circle-mask launcher shows it: the layers are 108 dp with a 72 dp visible
+ * centre, so they are drawn at 1.5x the circle and cropped by it.
+ */
+@Composable
+private fun AppIconPreview(variant: AppIconVariant) {
+    val p = LocalDhvon.current
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(p.card).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
+            Image(painterResource(variant.background), null, Modifier.requiredSize(66.dp))
+            Image(painterResource(variant.foreground), null, Modifier.requiredSize(66.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Launcher icon: ${variant.label}", color = p.textPrimary, style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Changes after you leave DHVON with nothing playing. Some launchers then move it off the home screen.",
+                color = p.textSecondary, style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
 
 /** Static preview so you can see a style before committing to it. */
 @Composable

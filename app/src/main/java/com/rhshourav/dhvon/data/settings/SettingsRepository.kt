@@ -53,6 +53,7 @@ data class AppSettings(
     // ---- customisation
     val accentArgb: Int = 0,                       // 0 = use the theme's own accent
     val textScale: Float = 1f,
+    val matchAppIcon: Boolean = true,              // launcher icon follows the accent (see AppIconManager)
     val videoProgressStyle: ProgressStyle = ProgressStyle.LINE,
     val musicProgressStyle: ProgressStyle = ProgressStyle.WAVE,
     val hiddenHomeSections: Set<String> = emptySet(),
@@ -168,6 +169,7 @@ object Keys {
     val VIRT = intPreferencesKey("virt")
     val ACCENT_ARGB = intPreferencesKey("accent_argb")
     val TEXT_SCALE = floatPreferencesKey("text_scale")
+    val MATCH_APP_ICON = booleanPreferencesKey("match_app_icon")
     val VIDEO_PROGRESS = stringPreferencesKey("video_progress")
     val MUSIC_PROGRESS = stringPreferencesKey("music_progress")
     val HIDDEN_HOME = stringSetPreferencesKey("hidden_home")
@@ -250,6 +252,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             virtualizer = p[Keys.VIRT] ?: d.virtualizer,
             accentArgb = p[Keys.ACCENT_ARGB] ?: d.accentArgb,
             textScale = p[Keys.TEXT_SCALE] ?: d.textScale,
+            matchAppIcon = p[Keys.MATCH_APP_ICON] ?: d.matchAppIcon,
             videoProgressStyle = p.enum(Keys.VIDEO_PROGRESS, d.videoProgressStyle),
             musicProgressStyle = p.enum(Keys.MUSIC_PROGRESS, d.musicProgressStyle),
             hiddenHomeSections = p[Keys.HIDDEN_HOME] ?: d.hiddenHomeSections,
@@ -296,6 +299,7 @@ class SettingsRepository @Inject constructor(private val store: DataStore<Prefer
             it.remove(Keys.G_ZOOM); it.remove(Keys.G_DOUBLE); it.remove(Keys.HIDE_SECS); it.remove(Keys.REMAINING)
             it.remove(Keys.SEEK_SENS); it.remove(Keys.BRIGHT_SENS); it.remove(Keys.VOL_SENS); it.remove(Keys.DOUBLE_TAP)
             it.remove(Keys.SUB_SIZE); it.remove(Keys.SUB_COLOR); it.remove(Keys.SUB_BG); it.remove(Keys.EDGE_DP)
+            it.remove(Keys.MATCH_APP_ICON)
         }
     }
 

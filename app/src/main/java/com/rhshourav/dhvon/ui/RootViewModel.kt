@@ -2,6 +2,7 @@
 // Created by rhshourav · https://github.com/rhshourav/DHVON · GPL-3.0-or-later
 package com.rhshourav.dhvon.ui
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,10 +14,14 @@ import com.rhshourav.dhvon.data.update.AppUpdateChecker
 import com.rhshourav.dhvon.data.user.UserDataRepository
 import com.rhshourav.dhvon.player.AudioEffectsController
 import com.rhshourav.dhvon.player.PlaybackController
+import com.rhshourav.dhvon.ui.theme.AppIconManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -32,6 +37,7 @@ class RootViewModel @Inject constructor(
     private val user: UserDataRepository,
     val artwork: ArtworkLoader,
     private val updateChecker: AppUpdateChecker,
+    @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
     val settings: StateFlow<AppSettings> = settingsRepo.settings.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
 
@@ -63,4 +69,14 @@ class RootViewModel @Inject constructor(
 
     // One quiet GitHub check per launch; the About screen shows the result.
     init { viewModelScope.launch { updateChecker.checkForUpdates() } }
+
+    // The launcher icon follows the theme / accent. Only the wanted icon is recorded here (straight from the stored settings, so the placeholder
+    // default above can never trigger a switch); AppIconManager changes the launcher alias once DHVON is in the background with nothing playing.
+    init {
+        AppIconManager.register(appContext)
+        viewModelScope.launch {
+            settingsRepo.settings.map { AppIconManager.variantFor(it) }.distinctUntilChanged()
+                .collect { AppIconManager.requestSync(appContext, it) }
+        }
+    }
 }
